@@ -58,9 +58,12 @@
       let image;
       if (demo) image=demo.tile(key);
       else {
-        const response=await fetch('/tiles/'+key+'.png',{cache:'no-store',signal:AbortSignal.timeout(12000)});
+        // A binary response preserves the private PNG metadata through image proxies.
+        const query=entry.focus==null?'':'?focus='+entry.focus;
+        const response=await fetch('/tiles/'+key+'.tile'+query,{cache:'no-store',signal:AbortSignal.timeout(12000)});
         if (response.status===200) {
-          const blob=await response.blob();
+          const data=await response.blob();
+          const blob=data.slice(0,data.size,'image/png');
           if (window.createImageBitmap) image=await createImageBitmap(blob);
           else {
             const url=URL.createObjectURL(blob);
@@ -91,8 +94,11 @@
       const key=world+'/'+x+'/'+z;
       visible.add(key);
       const left=screenX(x*tileSize),top=screenZ(z*tileSize), item=tiles.get(key);
-      if (!item || item.stale) {
-        todo.push({key,dist:(left+size/2-w/2)**2+(top+size/2-h/2)**2});pending=true;
+      // Upgrade only on close views. Revisit an overview tile once when zooming into it.
+      const detail=!demo && $('detail').checked && zoom>=3;
+      const focus=detail ? clamp(Math.floor(cx/16)-x*16,0,15)+16*clamp(Math.floor(cz/16)-z*16,0,15) : null;
+      if (!item || item.stale || (detail && item.done && item.focus==null)) {
+        todo.push({key,focus,dist:(left+size/2-w/2)**2+(top+size/2-h/2)**2});pending=true;
         if (!item) continue;
       }
       item.last=performance.now();
@@ -105,7 +111,7 @@
     todo.sort((a,b)=>a.dist-b.dist);
     const batch=Math.min((demo?3:6)-loading,todo.length);
     for (let i=0;i<batch;i++) {
-      const entry={last:performance.now(),img:tiles.get(todo[i].key)?.img}; tiles.set(todo[i].key,entry);
+      const entry={last:performance.now(),focus:todo[i].focus,img:tiles.get(todo[i].key)?.img}; tiles.set(todo[i].key,entry);
       loadTile(todo[i].key,entry);
     }
     if (tiles.size>192) {

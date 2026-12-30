@@ -20,6 +20,7 @@ final class RadiusRender {
     private final String dimension;
     private final int x, z, radius, minX, maxX, maxZ;
     private int cx, cz, checked, live, saved, skipped, failed;
+    private TileStore.Upgrade upgrade;
     private ChunkPos current;
     private CompletableFuture<Optional<CompoundTag>> read;
     private CompletableFuture<TileStore.Sample> decoded;
@@ -47,7 +48,22 @@ final class RadiusRender {
         return dx*dx + dz*dz <= (long)radius*radius;
     }
 
+    RadiusRender(ServerLevel level, TileStore.Upgrade upgrade) {
+        this(level,upgrade.tile().x()*256,upgrade.tile().z()*256,1);
+        this.upgrade = upgrade;
+    }
+
     private ChunkPos next() {
+        if (upgrade != null) {
+            while (checked < upgrade.chunks().length) {
+                int index = upgrade.chunks()[checked];
+                int a = upgrade.tile().x()*16+(index&15);
+                int b = upgrade.tile().z()*16+(index>>4);
+                if (ChunkPos.isValid(a,b)) return new ChunkPos(a,b);
+                checked++;
+            }
+            return null;
+        }
         while (cz <= maxZ) {
             int a = cx++, b = cz;
             if (cx > maxX) { cx = minX; cz++; }
@@ -57,7 +73,8 @@ final class RadiusRender {
     }
 
     String describe() {
-        return "radius " + radius + " at " + dimension + " " + x + " " + z
+        return (upgrade == null ? "radius " + radius + " at " + dimension + " " + x + " " + z
+                : "tile upgrade " + upgrade.tile().id())
                 + (finished ? " complete" : " in progress") + " | checked " + checked
                 + " | live queued " + live + " | saved " + saved + " | skipped " + skipped + " | errors " + failed;
     }

@@ -1,5 +1,5 @@
 'use strict';
-// Local-only resource packs. Nothing in a ZIP is executed, extracted to disk or sent to the map.
+// Verified server default or a local browser override. Selected files never leave this browser.
 const LykPack=(()=>{
   const MB=1024*1024,N=256*256,decoder=new TextDecoder();
   const palettes=new WeakMap();
@@ -232,6 +232,11 @@ const LykPack=(()=>{
     palettes.set(img,blob.slice(start+9,start+8+size));
   }
 
+  // Estimate broad material groups only where no block IDs exist yet. Exact IDs always win.
+  const estimates=['grass_block,snowy=false','oak_leaves','water','sand','dirt','oak_planks',
+    'stone','cobblestone','bricks','oak_log,axis=y','snow_block','lava','wheat,age=7',
+    'farmland,moisture=7','netherrack','ice','white_wool','terracotta','iron_block','poppy'];
+
   // Only decompress block IDs for visible detail tiles while a pack is in use.
   async function prepare(img,s,done){
     const pack=active;
@@ -258,9 +263,9 @@ const LykPack=(()=>{
     } catch {} // A missing or damaged optional palette leaves the base renderer in place.
   }
   function face(s,i,kind,seed,q){
-    if(!active||!s.faces)return null;
-    const index=s.ids?(s.ids[i]|s.ids[i+N]<<8):kind;
-    const options=s.faces[index];
+    if(!active)return null;
+    const index=s.ids?(s.ids[i]|s.ids[i+N]<<8):s.faces?kind:0;
+    const options=index?s.faces[index]:active.estimates[kind-1];
     return options?active.sample(options,seed,q):null;
   }
 
@@ -288,15 +293,17 @@ const LykPack=(()=>{
     const el=id=>document.getElementById(id);
     const status=el('packStatus'),input=el('packInput'),remove=el('packRemove');
     const remember=el('packRemember'),choose=el('packChoose'),badge=el('packBadge');
-    let selected=null;
+    let selected=null,automatic=false,generation=0;
+    const retry=el('packRetry');
     function busy(flag){
       input.disabled=choose.disabled=remember.disabled=remove.disabled=flag;
     }
     function display(message=''){
-      remove.hidden=!active;
-      el('packName').textContent=selected?.name||'';
-      el('packName').hidden=!selected;
-      badge.textContent=active?'On':'Off';
+      remove.hidden=!selected;
+      retry.hidden=!!active||!!window.lykPreview;
+      el('packName').textContent=automatic?'Server default · 26.4.1':selected?.name||'';
+      el('packName').hidden=!active;
+      badge.textContent=automatic?'Auto':active?'On':'Off';
       badge.classList.toggle('on',!!active);
       status.textContent=message||(active?active.label:'Built-in terrain textures');
     }
@@ -311,7 +318,8 @@ const LykPack=(()=>{
         display(active?'Active for this visit. Browser storage unavailable.':'Reset for this visit. Could not clear browser storage.');
       } finally {busy(false);}
     }
-    async function apply(file,restore=false){
+    async function apply(file,restore=false,server=false){
+      const id=++generation;
       busy(true);
       display('Reading block textures…');
       try{
@@ -324,23 +332,55 @@ const LykPack=(()=>{
         if(!probe)throw Error('Invalid PNG');
         pack.label=zip.png.length.toLocaleString('en-US')+' block texture'+(zip.png.length===1?'':'s');
         if(zip.files.has('assets/minecraft/textures/block/stone.png'))pack.label+=' · '+probe.width+'×'+probe.width+' stone';
-        selected=file;active=pack;
+        pack.estimates=await Promise.all(estimates.map(name=>pack.lookup('minecraft:'+name)));
+        if(id!==generation)return;
+        active=pack;automatic=server;selected=server?null:file;
         display();
         refresh(!restore);
         if(!restore)await save();
       }catch(err){
         display(err.message==='size'?'Choose a ZIP under 64 MB.':err.message==='browser'?
           'This browser lacks ZIP or image decoding.':'Could not read this pack. Choose a Java resource ZIP with block PNGs.');
-        if(restore)await storage('delete').catch(()=>{});
+        if(restore&&!server)await storage('delete').catch(()=>{});
       }finally{busy(false);input.value='';}
     }
+    async function serverDefault(){
+      if(window.lykPreview||selected)return;
+      const id=++generation;
+      display('Loading server textures…');
+      retry.hidden=true;
+      try{
+        const response=await fetch('/textures/26.4.1.zip',{signal:AbortSignal.timeout(20000)});
+        if(id!==generation)return;
+        if(response.status===202){
+          display('Preparing server textures…');
+          retry.hidden=true;
+          setTimeout(()=>{if(id===generation)serverDefault();},2500);
+          return;
+        }
+        if(response.status===204){display('Server pack disabled. Choose a local ZIP.');return;}
+        if(!response.ok)throw Error();
+        const file=await response.blob();
+        if(id===generation)await apply(file,true,true);
+      }catch{
+        if(id===generation)display('Server pack unavailable. Retry or choose a local ZIP.');
+      }
+    }
+    retry.onclick=serverDefault;
     choose.onclick=()=>input.click();
     input.onchange=()=>{if(input.files.length)apply(input.files[0]);};
     remember.onchange=()=>{if(selected)save();};
-    remove.onclick=()=>{selected=active=null;display();refresh(false);save();};
+    remove.onclick=async()=>{
+      generation++;selected=active=null;automatic=false;display();refresh(false);
+      await save();serverDefault();
+    };
     display();
     busy(true);
-    storage('get').then(file=>file?apply(file,true):null).catch(()=>{remember.checked=false;}).finally(()=>busy(false));
+    storage('get').catch(()=>{remember.checked=false;}).then(async file=>{
+      if(file)await apply(file,true);
+      busy(false);
+      if(!active)serverDefault();
+    });
   }
 
   return {init,attach,prepare,face,get resolution(){return active?.resolution||16;}};

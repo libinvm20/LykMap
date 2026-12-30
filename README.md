@@ -15,13 +15,17 @@ Tested with **Minecraft Java Edition 26.4.1**, **Java 25**, **Fabric Loader 0.20
 
 Automatic updates sample loaded chunks. For areas explored before installation, try `/lykmap radiusrender overworld 0 0 200`. This reads saved terrain around X 0, Z 0 even when the area is unloaded. LykMap never generates terrain or forces chunks to load. Cached areas stay on disk.
 
-## Minecraft resource packs in 0.4.0
+## Automatic textures in 0.4.1
 
-1. Get a Java Edition resource-pack ZIP that you have permission to use. The [26.4.1 default resource pack template](https://mediafilez.forgecdn.net/files/10393/570/minecraft-default-resource-pack-template-original-26.4.1.zip) is the pack tested for this release. Leave it zipped.
-2. On the web map open **Layers → Resource pack → Choose ZIP** and select the file. The first import turns on terrain detail and zooms in. Close the dialog to view the map.
-3. Use **Remember on this device** to save the ZIP in this browser's IndexedDB for the map's origin. Uncheck it to use the pack for this visit only. **Remove** clears the saved selection and restores the built-in patterns. Each viewer chooses their own pack. No file is uploaded to the server or included in shared links.
+Replace the old LykMap JAR while the server is stopped, then restart. Keep your existing properties and tile cache. Open the map, zoom in and look for **Layers → Resource pack → Auto**. If you disabled **Terrain detail**, switch it on. A new browser needs no local ZIP.
 
-**Upgrading from 0.2 or 0.3** — Replace the old JAR while the server is stopped, then restart. Keep your configuration and tile cache. Existing tiles still display the built-in patterns until their surface block IDs are refreshed. To refresh them, choose one of these commands.
+With `autoResourcePack=true`, the server fetches the [26.4.1 template](https://mediafilez.forgecdn.net/files/10393/570/minecraft-default-resource-pack-template-original-26.4.1.zip) from ForgeCDN once in the background. It checks the size and pinned SHA-256 before opening the ZIP. It caches the original under `config/lykmap/`. The website serves a filtered set of block textures, blockstates and block models to map viewers at `/textures/26.4.1.zip`. The repository and JAR contain no pack artwork. If you don't want to fetch or serve these assets, set `autoResourcePack=false` in `config/lykmap.properties` before starting the server.
+
+- **If the server can't download the file**, save the exact ZIP as `config/lykmap/minecraft-default-resource-pack-template-original-26.4.1.zip` and run `/lykmap reload`. Check `/lykmap status` for `textures ready` and refresh the map or use **Retry**. The server rejects any other file at this path.
+- **Personal packs** override the server pack. Select **Choose ZIP** for a Java resource pack. **Remember on this device** saves it in IndexedDB. **Remove** restores the automatic pack. Personal ZIPs stay in the browser.
+- **Old tiles** use estimated materials where block IDs are missing. With `upgradeTiles=true`, opening a detailed view prioritizes the nearest mapped chunks for repair. Saved chunks must have the current data version. The server reads them as it ticks and replaces estimates with surveyed textures as results arrive. It skips blank chunks, honors pause and TPS protection, and gives manual scans priority. A suspended server resumes this work when it starts ticking again.
+
+To refresh a specific area manually, choose one of these commands.
 
 - Use `/lykmap render` for loaded chunks.
 - Stand near a build and run `/lykmap radiusrender 200` to refresh explored terrain within 200 blocks.
@@ -29,7 +33,7 @@ Automatic updates sample loaded chunks. For areas explored before installation, 
 
 **Layers → Terrain detail** controls the close view. At three or more screen pixels per block, the browser uses surface IDs, selected properties, blockstate variants, inherited models and top-facing textures. Logs can show end grain or bark. Biome tint affects grass, leaves and water. Northwest lighting and short shadows follow the height map. Zoom reaches 64 screen pixels per block. Zooming out shows the lightweight one-pixel-per-block overview. Additional pack changes take effect without a server restart or a terrain rescan.
 
-This is a 2D view of one surface per column. Complex shapes, multipart models and transparent blocks are approximations. Animated strips use the first square frame. Interior rooms and terrain under tree canopies stay hidden. Missing textures and older tiles use the built-in patterns. A proxy that rewrites PNG files can remove the surface data, so serve tiles unchanged.
+This is a 2D view of one surface per column. Complex shapes, multipart models and transparent blocks are approximations. Animated strips use the first square frame. Interior rooms and terrain under tree canopies stay hidden. Missing textures fall back to the built-in patterns. The website requests the same PNG bytes via a binary `.tile` route with `no-transform` so image proxies leave the surface data intact. The original `.png` endpoint still works.
 
 Use a current browser with `DecompressionStream` and `createImageBitmap`. Standard stored or deflated ZIPs up to 64 MiB are supported, with at most 40,000 entries and 96 MiB of uncompressed block resources. The reader looks under `assets/<namespace>/` for `blockstates/`, `models/block/` and `textures/block/`, optionally inside a single wrapper folder. It reads PNGs up to 512 pixels wide, samples at most 64×64 per face, and limits decoded texture pixels to 24 MiB plus 8 MiB of scaled variants. Unsupported packs can be removed without changing any server data.
 
@@ -94,6 +98,8 @@ port=8100
 publicUrl=
 title=Campfire SMP
 autoStart=true
+autoResourcePack=true
+upgradeTiles=true
 showPlayers=true
 showSkins=true
 showHealth=true
@@ -125,7 +131,7 @@ Place optional PNGs in `config/lykmap/`. Use square images up to 2,048 pixels pe
 
 ## Rendering and performance
 
-Fabric chunk lifecycle events track which chunks are safe to read. One mixin listens to successful block changes and adds affected loaded chunks to a deduplicated queue. The server thread samples one color and elevation per column using chunk-local heightmaps, biome data and map colors. It checks a 1.5 ms scheduling budget between chunks. One expensive chunk can take longer. The Nether view skips the roof and samples the first surface below an opening from Y 120. Some enclosed columns can remain blank. Grass and foliage use biome palettes, biome overrides and grass modifiers. Several tree species have fixed leaf tints. Other biomes use a climate estimate. Water uses biome color and depth. Colors approximate the terrain without loading client textures or resource packs. Run `/lykmap render` or a radius scan to refresh previously cached colors.
+Fabric chunk lifecycle events track which chunks are safe to read. One mixin listens to successful block changes and adds affected loaded chunks to a deduplicated queue. The server thread samples one color and elevation per column using chunk-local heightmaps, biome data and map colors. It checks a 1.5 ms scheduling budget between chunks. One expensive chunk can take longer. The Nether view skips the roof and samples the first surface below an opening from Y 120. Some enclosed columns can remain blank. Grass and foliage use biome palettes, biome overrides and grass modifiers. Several tree species have fixed leaf tints. Other biomes use a climate estimate. Water uses biome color and depth. Overview colors come from the world data independently of any resource pack. Run `/lykmap render` or a radius scan to refresh previously cached colors.
 
 One worker consumes up to 128 queued snapshots. It shades pixels, keeps up to 32 decoded 256-by-256 tiles, batches writes and skips unchanged images. Each overview pixel represents one block. A compressed private PNG chunk (`lyMD`, version 1) stores a material byte and two bytes of surface height per column in three planes. A second optional chunk (`lyBS`, version 1) stores low and high index bytes in two planes followed by a newline-separated UTF-8 palette of at most 2,047 surface block states. Index zero indicates missing state data. The tile records only block IDs and appearance properties. No sign text, inventories or block entity data are stored. With compressed object references, the 32-tile cache uses about 6 MiB for material and height planes and another 8 MiB for state references. On-disk size varies with terrain. PNGs are published by file replacement. The HTTP server uses Java's built-in HTTP implementation and server-sent events. Browser clients request visible tiles and refresh changed tiles. No external map library is needed.
 
@@ -137,7 +143,7 @@ The additional-memory goal of under 100 MB has not been benchmarked on a populat
 
 Pull requests and pushes to `main` run the Java 25 build and tests. The workflow checks the packaged mod metadata and web resources, then saves the installable JAR and its SHA-256 checksum as workflow artifacts for 14 days.
 
-On `main`, a successful build publishes a GitHub Release tagged `v<mod_version>` for each new version in `gradle.properties`. For the next release, change `mod_version` to a new three-part version such as `0.4.1` and merge or push to `main`. Existing releases stay unchanged. You can retry from **Actions → Build and release LykMap → Run workflow** on `main`. Only the release job gets repository write access. It uses the built-in GitHub token.
+On `main`, a successful build publishes a GitHub Release tagged `v<mod_version>` for each new version in `gradle.properties`. For the next release, change `mod_version` to a new three-part version such as `0.4.2` and merge or push to `main`. Existing releases stay unchanged. You can retry from **Actions → Build and release LykMap → Run workflow** on `main`. Only the release job gets repository write access. It uses the built-in GitHub token.
 
 ## Build and test
 

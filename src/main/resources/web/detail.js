@@ -156,9 +156,9 @@ const LykDetail=(()=>{
   // Conservative color fallback for v0.2 PNGs, with no invented height information.
   function legacy(r,g,b) {
     if(b>r*1.45&&b>g*1.1)return 3;
-    if(g>r*1.06&&g>b*1.14)return g<144||r<g*.7?2:1;
+    if(g>r*1.06&&g>b*1.14)return g<144?2:1;
     if(r>g*1.9&&r>180&&b<70)return 12;
-    if(r>b*1.45&&g>b*1.22)return r>200?4:5;
+    if(r>b*1.45&&g>b*1.22)return r>200?4:r<120?14:5;
     return r>220&&b>217?11:7;
   }
 

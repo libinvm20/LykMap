@@ -20,6 +20,26 @@ final class TileStore implements AutoCloseable {
     record Sample(String dimension, int cx, int cz, int[] colors, short[] heights, byte[] materials, String[] states) {
         Key tile() { return new Key(dimension, Math.floorDiv(cx,16), Math.floorDiv(cz,16)); }
     }
+    record Upgrade(Key tile, int[] chunks) {}
+    private final ArrayBlockingQueue<Upgrade> upgrades = new ArrayBlockingQueue<>(8);
+    private final LinkedHashSet<Key> inspected = new LinkedHashSet<>();
+
+    // Called only for published files. Bound both work and deduplication state on a busy public map.
+    synchronized void inspect(Key key, int focus) {
+        if (!running || inspected.contains(key) || queue.remainingCapacity() < 112 || upgrades.remainingCapacity()==0) return;
+        if (queue.offer(() -> {
+            var tile = cache.get(key);
+            if (tile == null) tile = new SurfaceTile(key.path(root));
+            int[] missing = tile.missing(focus);
+            if (missing.length > 0 && !upgrades.offer(new Upgrade(key,missing))) {
+                synchronized (this) { inspected.remove(key); }
+            }
+        })) {
+            inspected.add(key);
+            if (inspected.size() > 512) inspected.removeFirst();
+        }
+    }
+    Upgrade nextUpgrade() { return upgrades.poll(); }
     record Changes(long revision, List<String> tiles) {}
 
     @FunctionalInterface private interface Work { void run() throws IOException; }

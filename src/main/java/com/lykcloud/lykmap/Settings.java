@@ -10,7 +10,7 @@ import java.util.List;
 import java.util.Properties;
 import java.util.Set;
 
-record Settings(String bind, int port, String publicUrl, String title, boolean autoStart,
+record Settings(String bind, int port, String publicUrl, String title, boolean autoStart, boolean autoResourcePack, boolean upgradeTiles,
                 boolean players, boolean skins, boolean health, boolean armor, boolean heldItem,
                 int chunksPerTick, int pauseMillis,
                 List<Marker> markers) {
@@ -24,6 +24,10 @@ record Settings(String bind, int port, String publicUrl, String title, boolean a
             publicUrl=
             title=Campfire SMP
             autoStart=true
+            # Fetch and verify the default 26.4.1 block resources for browsers
+            autoResourcePack=true
+            # Refresh mapped chunks with missing block IDs when viewed at close zoom
+            upgradeTiles=true
             showPlayers=true
             showSkins=true
             showHealth=true
@@ -62,6 +66,7 @@ record Settings(String bind, int port, String publicUrl, String title, boolean a
         }
         return new Settings(bind, number(p, "port", 8100, 1, 65535), url,
                 p.getProperty("title", "Campfire SMP").trim(), bool(p,"autoStart"),
+                bool(p,"autoResourcePack"), bool(p,"upgradeTiles"),
                 bool(p, "showPlayers"), bool(p, "showSkins"),
                 bool(p, "showHealth"), bool(p, "showArmor"), bool(p, "showHeldItem"),
                 number(p,"chunksPerTick",2,1,8), number(p,"pauseAboveMspt",45,10,50),

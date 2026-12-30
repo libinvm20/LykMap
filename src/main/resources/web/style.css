@@ -179,7 +179,7 @@ footer.panel{border-radius:10px;font-size:12px;color:#bbc8cf;padding:9px 14px;ba
 .packActions button{border-radius:9px;padding:12px 20px;font-weight:650}
 #packChoose{background:var(--green);flex:1;color:#0b3022}
 #packChoose:hover{background:#a3ffcd}
-#packRemove{border:1px solid var(--edge)}
+#packRemove,#packRetry{border:1px solid var(--edge)}
 #packDialog label{cursor:pointer;margin:4px 0 20px;font-size:13px}
 #packRemember{margin:0;height:16px;width:16px;accent-color:var(--green)}
 #packDialog a{display:block;color:var(--green);font-size:13px;border-top:1px solid var(--edge);padding-top:16px;text-decoration:none}

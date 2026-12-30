@@ -159,7 +159,40 @@ public final class LykMap implements ModInitializer {
         final LinkedHashSet<LevelChunk> pending = new LinkedHashSet<>();
         final Map<UUID,String> skins = new HashMap<>();
         Settings settings;
-        RadiusRender radius;
+        RadiusRender radius, upgrade;
+        DefaultPack pack;
+
+        void configureTextures() {
+            if (!settings.autoResourcePack()) pack = null;
+            else if (pack == null || pack.status().equals("unavailable"))
+                pack = new DefaultPack(config.resolveSibling("lykmap"));
+            if (!settings.upgradeTiles()) upgrade = null;
+            http.configure(pack,settings.upgradeTiles() ? tiles : null);
+        }
+
+        void tickScans() {
+            // A manual radius scan has priority over on-view upgrades.
+            RadiusRender job = radius;
+            if (job == null || job.finished()) {
+                if (!settings.upgradeTiles()) return;
+                if (upgrade == null || upgrade.finished()) {
+                    var next = tiles.nextUpgrade();
+                    if (next == null) return;
+                    var world = server.getLevel(switch (next.tile().dimension()) {
+                        case "nether" -> Level.NETHER;
+                        case "end" -> Level.END;
+                        default -> Level.OVERWORLD;
+                    });
+                    if (world == null) return;
+                    upgrade = new RadiusRender(world,next);
+                }
+                job = upgrade;
+            }
+            job.tick(tiles,chunk -> {
+                if (loaded.containsKey(chunk)) pending.add(chunk);
+                else load(chunk);
+            });
+        }
         int branding;
         MapHttp.Branding images() throws IOException {
             var folder = config.resolveSibling("lykmap");
@@ -202,6 +235,7 @@ public final class LykMap implements ModInitializer {
             sampled = 0;
             try { http = new MapHttp(s.bind(),s.port(),cache,snapshot(),images); }
             catch (IOException | RuntimeException ex) { tiles.close(); tiles = null; throw ex; }
+            configureTextures();
             pending.addAll(loaded.keySet());
             LOG.info("LykMap listening at {}:{} ({} loaded chunks)",s.bind(),s.port(),loaded.size());
         }
@@ -211,7 +245,7 @@ public final class LykMap implements ModInitializer {
             http = null;
             if (tiles != null) tiles.close();
             tiles = null;
-            radius = null;
+            radius = upgrade = null;
             pending.clear();
             skins.clear();
         }
@@ -230,6 +264,7 @@ public final class LykMap implements ModInitializer {
             branding = images.revision();
             http.rebrand(images);
             settings = candidate;
+            configureTextures();
             skins.clear();
             http.publish(snapshot());
         }
@@ -244,6 +279,8 @@ public final class LykMap implements ModInitializer {
             if (op.equals("status")) return status() + " | loaded " + loaded.size() +
                     (tiles == null ? "" : " | queued " + pending.size() + " | worker queue " + tiles.backlog()
                     + " | sampled " + sampled + " | PNG writes " + tiles.writes + " | I/O errors " + tiles.errors)
+                    + " | textures " + (pack == null ? "off" : pack.status())
+                    + (upgrade == null ? "" : " | " + upgrade.describe())
                     + (radius == null ? "" : " | " + radius.describe());
             if (http == null) throw new IllegalStateException("Stopped. Use /lykmap start");
             return switch (op) {
@@ -275,10 +312,7 @@ public final class LykMap implements ModInitializer {
             }
             if (throttled || paused) return;
             long deadline = System.nanoTime() + 1_500_000L;
-            if (radius != null && !radius.finished()) radius.tick(tiles,chunk -> {
-                if (loaded.containsKey(chunk)) pending.add(chunk);
-                else load(chunk);
-            });
+            tickScans();
             for (int i=0; i<settings.chunksPerTick() && !pending.isEmpty() && tiles.hasCapacity(); i++) {
                 if (System.nanoTime() >= deadline) break;
                 var chunk = pending.removeFirst();

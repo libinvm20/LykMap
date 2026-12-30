@@ -39,6 +39,7 @@ def pack():
         }]}))
         f.writestr(root + 'textures/block/end.png', png(16, lambda x, y: (99, 33, 7, 255)), zipfile.ZIP_STORED)
         f.writestr(root + 'textures/block/bark.png', png(32, lambda x, y: (x, y, 77, 255)))
+        f.writestr('assets/minecraft/textures/block/grass_block_top.png', png(16, lambda x, y: (87, 87, 87, 255)))
     return {'name': 'test.zip', 'mimeType': 'application/zip', 'buffer': data.getvalue()}
 
 
@@ -48,7 +49,7 @@ def test(page):
     page.click('#packOpen')
     page.uncheck('#packRemember')
     page.set_input_files('#packInput', pack())
-    page.wait_for_function("document.querySelector('#packStatus').textContent.startsWith('2 block textures')")
+    page.wait_for_function("document.querySelector('#packStatus').textContent.startsWith('3 block textures')")
     # Include an unknown column, a missing texture, and a high-byte palette index.
     ids = bytearray(2 * 65536)
     ids[:4] = b'\1\2\0\1'
@@ -64,6 +65,12 @@ def test(page):
       return [Array.from(rgb(0,16)),!rgb(1,16),!rgb(2,16),Array.from(rgb(3,32)),LykPack.resolution];
     }""", list(payload))
     assert result == [[99, 33, 7], True, True, [31, 0, 77], 32], result
+    # Both pre-palette tiles and unclassified columns of mixed tiles should use real pack pixels.
+    fallback = page.evaluate("""()=>{
+      const mixed = {faces: [null], ids: new Uint8Array(2 * 65536)};
+      return [{}, mixed].map(s => LykPack.face(s,0,1,0,16)?.pixels[0]);
+    }""")
+    assert fallback == [87, 87], fallback
     page.set_input_files('#packInput', dict(pack(), buffer=b'invalid'))
     page.wait_for_function("document.querySelector('#packStatus').textContent.startsWith('Could not')")
     assert page.text_content('#packBadge') == 'On'

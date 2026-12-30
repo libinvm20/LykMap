@@ -70,6 +70,19 @@ final class SurfaceTile {
         }
     }
 
+    // Only re-survey already mapped chunks. A single tile can contain several format generations.
+    int[] missing(int focus) {
+        var missing = new java.util.BitSet(256);
+        for (int i=0;i<N;i++) {
+            if (states[i] == null && (image.getRGB(i&255,i>>8) >>> 24) != 0)
+                missing.set(((i>>8)&240) | ((i&255)>>4));
+        }
+        return missing.stream().boxed().sorted(java.util.Comparator.comparingInt(index -> {
+            int dx = (index&15) - (focus&15), dz = (index>>4) - (focus>>4);
+            return dx*dx + dz*dz;
+        })).mapToInt(Integer::intValue).toArray();
+    }
+
     private byte[] blockData() throws IOException {
         var palette = new LinkedHashMap<String,Integer>();
         byte[] indices = new byte[2*N];

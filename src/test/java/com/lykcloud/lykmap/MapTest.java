@@ -25,6 +25,11 @@ public final class MapTest {
         var file=root.resolve("map.properties");
         var defaults=Settings.load(file);
         check(defaults.port()==8100 && defaults.bind().equals("127.0.0.1"),"local defaults");
+        check(defaults.autoResourcePack() && defaults.upgradeTiles(),"automatic textures by default");
+        Files.writeString(file,"title=An older server\n");
+        check(Settings.load(file).autoResourcePack() && Settings.load(file).upgradeTiles(),"upgrade existing configuration");
+        Files.writeString(file,"autoResourcePack=false\nupgradeTiles=false\n");
+        check(!Settings.load(file).autoResourcePack() && !Settings.load(file).upgradeTiles(),"disable automatic features");
         check(defaults.markers().isEmpty() && defaults.autoStart(),"no fake markers");
         check(defaults.health() && defaults.armor() && defaults.heldItem(),"player stats defaults");
         Files.writeString(file,"showHealth=false\nshowArmor=false\nshowHeldItem=false\npublicUrl=https://map.example.com/?key=ignored#anchor\n");
@@ -67,6 +72,14 @@ public final class MapTest {
         check(image.getRGB(255,255)==TileStore.shade(a,255),"negative bottom right");
         check(image.getRGB(0,0)==TileStore.shade(b,0),"negative top left");
         check(image.getRGB(16,16)==0,"unknown pixels transparent");
+        var inspected=new TileStore(root);
+        try(inspected) {
+            inspected.inspect(a.tile(),255);
+            inspected.inspect(a.tile(),0);
+        }
+        var request=inspected.nextUpgrade();
+        check(Arrays.equals(request.chunks(),new int[]{255,0}) && inspected.nextUpgrade()==null,
+                "prioritize focus, deduplicate and skip unmapped chunks");
         TileStore again=new TileStore(root);
         try(again) {again.offer(a);}
         check(again.writes.get()==0,"identical chunk does not rewrite");
@@ -120,6 +133,12 @@ public final class MapTest {
         try(last){last.offer(original);}
         check(last.writes.get()==0,"no rewrite on identical detail");
         check(saved.states[end]==null,"v0.3 material tile without palette");
+        check(Arrays.equals(saved.missing(255),new int[]{255,254,32}),"mapped chunks only");
+        var complete=new SurfaceTile(root.resolve("surveyed.png"));
+        complete.set(233,58,0xff771155,(byte)6,(short)33,"minecraft:oak_planks");
+        check(complete.missing(62).length==0,"no scanning for fully identified tiles");
+        complete.set(234,58,0xff771155,(byte)6,(short)33,null);
+        check(Arrays.equals(complete.missing(62),new int[]{62}),"one mixed legacy column triggers repair");
         Arrays.fill(neighbor.states(),"minecraft:oak_planks");
         Arrays.fill(original.states(),"minecraft:oak_log,axis=y");
         try(var store=new TileStore(root)){store.offer(original);store.offer(neighbor);}
@@ -167,6 +186,22 @@ public final class MapTest {
         Path root=Files.createTempDirectory("lykmap-test");
         try {
             config(root);
+            try {DefaultPack.verified(new ByteArrayInputStream(new byte[5_805_588]));throw new AssertionError("accepted untrusted ZIP");}
+            catch(IOException expected){assertions++;}
+            var mockZip=new ByteArrayOutputStream();
+            try(var zip=new java.util.zip.ZipOutputStream(mockZip)){
+                for(String entry:List.of("assets/minecraft/textures/block/stone.png","assets/minecraft/sounds/random.ogg",
+                        "assets/minecraft/blockstates/stone.json","private.txt","assets/minecraft/models/block/stone.json")){
+                    zip.putNextEntry(new java.util.zip.ZipEntry(entry));
+                    zip.write(42);zip.closeEntry();
+                }
+            }
+            var members=new ArrayList<String>();
+            try(var in=new java.util.zip.ZipInputStream(new ByteArrayInputStream(DefaultPack.blocks(mockZip.toByteArray())))){
+                for(java.util.zip.ZipEntry e;(e=in.getNextEntry())!=null;)members.add(e.getName());
+            }
+            check(members.equals(List.of("assets/minecraft/textures/block/stone.png",
+                    "assets/minecraft/blockstates/stone.json","assets/minecraft/models/block/stone.json")),"only block resources served");
             cache(root);
             surfaces(root.resolve("detail"));
             check(RadiusRender.intersects(0,0,16,1,0),"tangent chunk");
@@ -187,6 +222,15 @@ public final class MapTest {
                     check(res.statusCode()==200 && res.body().length>0,path);
                     if(path.endsWith(".png")) check(ImageIO.read(new ByteArrayInputStream(res.body())).getWidth()==256,"PNG format");
                 }
+                var binary=client.send(HttpRequest.newBuilder(URI.create(base+"/tiles/overworld/-1/-1.tile?focus=255")).build(),
+                        HttpResponse.BodyHandlers.ofByteArray());
+                check(binary.headers().firstValue("Content-Type").orElse("").equals("application/octet-stream")
+                        && binary.headers().firstValue("Cache-Control").orElse("").contains("no-transform")
+                        && Arrays.equals(binary.body(),Files.readAllBytes(sample(-1,-1,0).tile().path(root))),
+                        "binary transport preserves PNG bytes");
+                var disabled=client.send(HttpRequest.newBuilder(URI.create(base+DefaultPack.ROUTE)).build(),
+                        HttpResponse.BodyHandlers.discarding());
+                check(disabled.statusCode()==204,"disabled pack is unavailable");
                 var json=client.send(HttpRequest.newBuilder(URI.create(base+"/api/state")).build(),HttpResponse.BodyHandlers.ofString()).body();
                 for (var field:List.of("\"health\":18.5","\"armor\":15","\"heldItem\":\"Iron Sword\"",
                         "\"dayTime\":6000","\"weather\":\"rain\"","\"minX\":-50"))
