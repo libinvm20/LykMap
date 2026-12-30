@@ -1,0 +1,99 @@
+name: Build and release LykMap
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test the Fabric mod
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+      minecraft: ${{ steps.package.outputs.minecraft }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Run the Gradle build and tests
+        run: bash ./gradlew --no-daemon clean build
+      - name: Verify and package the installable JAR
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^mod_version=//p' gradle.properties)
+          minecraft=$(sed -n 's/^minecraft_version=//p' gradle.properties)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$minecraft" =~ ^[0-9]+(\.[0-9]+)+$ ]]
+          jar="lykmap-$version.jar"
+          mkdir -p dist
+          cp "build/libs/$jar" dist/
+          cd dist
+          unzip -tq "$jar"
+          unzip -p "$jar" fabric.mod.json | jq -e --arg v "$version" --arg mc "$minecraft" \
+            '.id == "lykmap" and .version == $v and .depends.minecraft == $mc and .environment == "server"'
+          for entry in com/lykcloud/lykmap/LykMap.class web/index.html web/app.js web/style.css; do
+            unzip -tq "$jar" "$entry"
+          done
+          sha256sum "$jar" > "$jar.sha256"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "minecraft=$minecraft" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lykmap-${{ steps.package.outputs.version }}
+          path: dist/
+          retention-days: 14
+          if-no-files-found: error
+
+  release:
+    name: Publish a new version to GitHub Releases
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: release-${{ needs.build.outputs.version }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      MINECRAFT: ${{ needs.build.outputs.minecraft }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lykmap-${{ needs.build.outputs.version }}
+          path: dist
+      - name: Publish the tested JAR and checksum once per version
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          jar="lykmap-$VERSION.jar"
+          sha256sum --check "$jar.sha256"
+          if gh release view "$tag" --json url --jq .url; then
+            echo "Release $tag already exists. Bump mod_version for the next release."
+            exit 0
+          fi
+          gh release create "$tag" "$jar" "$jar.sha256" \
+            --target "$GITHUB_SHA" \
+            --title "LykMap $tag for Fabric $MINECRAFT" \
+            --notes "Install $jar in your dedicated server's mods folder alongside Fabric API. Requires Minecraft $MINECRAFT and Java 25. The map listens at http://127.0.0.1:8100/ by default. See the README for access and configuration."
+          gh release view "$tag" --json assets --jq '.assets[].name' | grep -Fx "$jar"

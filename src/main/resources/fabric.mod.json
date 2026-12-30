@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "lykmap",
+  "version": "${version}",
+  "name": "LykMap",
+  "description": "A lightweight, live 2D map of explored terrain for dedicated Fabric servers.",
+  "authors": ["LykCloud"],
+  "environment": "server",
+  "mixins": ["lykmap.mixins.json"],
+  "entrypoints": {"main": ["com.lykcloud.lykmap.LykMap"]},
+  "depends": {
+    "minecraft": "26.4.1",
+    "java": ">=25",
+    "fabricloader": ">=0.20.1",
+    "fabric-api": ">=0.170.1"
+  }
+}
