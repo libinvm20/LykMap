@@ -3,7 +3,8 @@ package com.lykcloud.lykmap;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.ChunkAccess;
@@ -12,8 +13,29 @@ import net.minecraft.world.level.material.MapColor;
 
 /** Live chunks stay on the server thread. The tile worker only sees detached saved sections. */
 final class Terrain {
-    // Resolve material only once per block type, for both live and detached chunks.
-    private static final ConcurrentHashMap<Block,Byte> MATERIALS = new ConcurrentHashMap<>();
+    // Canonical immutable block states are shared by live and detached chunks.
+    private record Appearance(byte kind, String key) {}
+    private static final ConcurrentHashMap<BlockState,Appearance> APPEARANCES = new ConcurrentHashMap<>();
+
+    private static <T extends Comparable<T>> String property(BlockState state, Property<T> p) {
+        return p.getName(state.getValue(p));
+    }
+
+    private static Appearance describe(BlockState state) {
+        var id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
+        var key = new StringBuilder(id.toString());
+        // Only appearance properties needed by top-face models. Never serialize block entities.
+        for (var p : state.getProperties()) {
+            switch (p.getName()) {
+                case "axis", "facing", "rotation", "half", "shape", "type", "age", "stage", "part",
+                        "snowy", "moisture", "lit", "open", "orientation", "layers", "hinge",
+                        "attachment", "vertical_direction", "tilt", "face", "hanging", "leaves" ->
+                    key.append(',').append(p.getName()).append('=').append(property(state,p));
+            }
+        }
+        String name = key.length() <= 128 ? key.toString() : id.toString();
+        return new Appearance(material(id.getPath()),name.length() <= 128 ? name : null);
+    }
 
     // Stable wire IDs shared with web/detail.js. Zero is reserved for unsurveyed blocks.
     static byte material(String name) {
@@ -64,12 +86,13 @@ final class Terrain {
         int[] colors = new int[256];
         short[] heights = new short[256];
         byte[] materials = new byte[256];
+        String[] states = new String[256];
         int min = chunk.getMinY();
         boolean nether = dimension.equals("nether");
         Biome last = null;
         Palette palette = null;
-        Block previous = null;
-        byte kind = 0;
+        BlockState previous = null;
+        Appearance appearance = null;
         for (int i=0; i<256; i++) {
             int x = cp.getMinBlockX() + i%16;
             int z = cp.getMinBlockZ() + i/16;
@@ -101,11 +124,12 @@ final class Terrain {
                 }
                 // Species with fixed colors are independent of grass tint.
                 var block = state.getBlock();
-                if (block != previous) {
-                    previous = block;
-                    kind = MATERIALS.computeIfAbsent(block,b -> material(BuiltInRegistries.BLOCK.getKey(b).getPath()));
+                if (state != previous) {
+                    previous = state;
+                    appearance = APPEARANCES.computeIfAbsent(state,Terrain::describe);
                 }
-                materials[i] = kind;
+                materials[i] = appearance.kind;
+                states[i] = appearance.key;
                 if (block == Blocks.DIRT_PATH) rgb = 0xb89a61;
                 else if (block == Blocks.FARMLAND) rgb = 0x795032;
                 else if (block == Blocks.WHEAT) rgb = 0xc8af46;
@@ -122,7 +146,7 @@ final class Terrain {
                 break;
             }
         }
-        return new TileStore.Sample(dimension, cp.x(), cp.z(), colors, heights, materials);
+        return new TileStore.Sample(dimension, cp.x(), cp.z(), colors, heights, materials, states);
     }
 
     // Approximate vanilla climate tints without loading client textures on a dedicated server.

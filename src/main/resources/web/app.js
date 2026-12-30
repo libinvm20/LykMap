@@ -454,6 +454,7 @@
   canvas.onpointerleave=()=>{pointer=null;setCoords();};
   canvas.onlostpointercapture=canvas.onpointerup=canvas.onpointercancel=e=>pointers.delete(e.pointerId);
   document.onkeydown=e=>{
+    if($('packDialog').open)return;
     if(e.key==='Escape'){$('notice').hidden=true;follow(null);menu('worldList','worldButton',false);menu('layersMenu','layerButton',false);return;}
     if(e.target.tagName==='INPUT'||e.ctrlKey||e.metaKey||e.altKey)return;
     if(['+','='].includes(e.key))zoomAt(2);else if(e.key==='-')zoomAt(.5);
@@ -463,6 +464,21 @@
   window.addEventListener('resize',resize);
   mobile.addEventListener('change',()=>collapse(mobile.matches));
   collapse(mobile.matches);resize();
+  $('packOpen').onclick=()=>{
+    menu('layersMenu','layerButton',false);
+    $('packDialog').showModal();
+  };
+  $('packClose').onclick=()=>$('packDialog').close();
+  $('packDialog').onclose=()=>$('layerButton').focus();
+  LykPack.init(enable=>{
+    LykDetail.clear();
+    if(enable){
+      $('detail').checked=true;
+      $('detail').onchange();
+      if(zoom<8)fly(cx,cz,12);
+    }
+    schedule();
+  });
   if(demo) demo.start(update);
   else {
     const events=new EventSource('/events');

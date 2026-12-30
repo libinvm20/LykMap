@@ -86,9 +86,29 @@
     <label><input type="checkbox" checked id="detail">Terrain detail</label>
     <label><input type="checkbox" checked id="border">World border</label>
     <label><input type="checkbox" id="grid">Chunk grid</label>
+    <button id="packOpen" aria-haspopup="dialog" aria-controls="packDialog">Resource pack <span id="packBadge">Off</span></button>
   </div>
 </div>
 <footer class="panel"><i></i><span id="status">Connecting</span><em></em>By LykCloud</footer>
+<dialog class="panel" id="packDialog" aria-labelledby="packTitle">
+  <div class="packHeading">
+    <h2 id="packTitle">Resource pack</h2>
+    <button id="packClose" aria-label="Close resource pack settings"><svg><use href="#close"/></svg></button>
+  </div>
+  <p>Zoom in to see block textures from a Java Edition resource pack. The ZIP stays in this browser.</p>
+  <div class="packCard">
+    <span class="cube overworld"></span>
+    <div><strong id="packName" hidden></strong><span id="packStatus" role="status"></span></div>
+  </div>
+  <input type="file" accept=".zip,application/zip" id="packInput" hidden>
+  <div class="packActions">
+    <button id="packChoose">Choose ZIP</button>
+    <button id="packRemove" hidden>Remove</button>
+  </div>
+  <label><input type="checkbox" id="packRemember" checked>Remember on this device</label>
+  <a href="https://mediafilez.forgecdn.net/files/10393/570/minecraft-default-resource-pack-template-original-26.4.1.zip" target="_blank" rel="noopener noreferrer">Download the 26.4.1 pack &#x2197;&#xFE0E;</a>
+</dialog>
+<script src="/pack.js"></script>
 <script src="/detail.js"></script>
 <script src="/app.js"></script>
 </body>

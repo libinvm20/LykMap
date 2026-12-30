@@ -40,6 +40,10 @@ window.lykPreview=(()=>{
     canvas.width=canvas.height=256;
     const g=canvas.getContext('2d'),image=g.createImageData(256,256);
     const data=image.data, heights=new Int16Array(65536);
+    canvas.blockPalette=['grass_block,snowy=false','oak_leaves','water',world==='end'?'end_stone':'sand',
+      'dirt_path','oak_planks','stone','cobblestone','bricks','oak_log,axis=y','snow_block','lava',
+      'wheat,age=7','farmland,moisture=7','netherrack','ice','white_wool','terracotta','iron_block','poppy']
+        .map(name=>'minecraft:'+name);
     const info=canvas.surface=new Uint8Array(3*65536);
     let i=0;
     for(let y=y0;y<y0+256;y++)for(let x=x0;x<x0+256;x++,i++) {
@@ -65,7 +69,7 @@ window.lykPreview=(()=>{
         if (r>.983&&height<19)c=0xc1d877;
         tint+=rough*.05;
       }
-      info[i]=world==='nether'?(f<.37?12:15):world==='end'?4:shore<0?3:
+      info[i]=world==='end'&&c===0x1e1830?21:world==='nether'?(f<.37?12:15):world==='end'?4:shore<0?3:
         c===0xeadd9d||c===0xdacf89?4:height>=29?11:height>19?7:1;
       info[65536+i]=height;
       heights[i]=height;

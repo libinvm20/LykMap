@@ -19,7 +19,7 @@ public final class MapTest {
     private static TileStore.Sample sample(int cx,int cz,int color) {
         int[] rgb = new int[256];
         Arrays.fill(rgb,color);
-        return new TileStore.Sample("overworld",cx,cz,rgb,new short[256],new byte[256]);
+        return new TileStore.Sample("overworld",cx,cz,rgb,new short[256],new byte[256],new String[256]);
     }
     private static void config(Path root) throws Exception {
         var file=root.resolve("map.properties");
@@ -119,7 +119,37 @@ public final class MapTest {
         var last=new TileStore(root);
         try(last){last.offer(original);}
         check(last.writes.get()==0,"no rewrite on identical detail");
+        check(saved.states[end]==null,"v0.3 material tile without palette");
+        Arrays.fill(neighbor.states(),"minecraft:oak_planks");
+        Arrays.fill(original.states(),"minecraft:oak_log,axis=y");
+        try(var store=new TileStore(root)){store.offer(original);store.offer(neighbor);}
+        var vertical=new SurfaceTile(target);
+        check("minecraft:oak_log,axis=y".equals(vertical.states[end]),"state palette round trip");
+        check(vertical.states[32*256+8]==null,"legacy columns remain unclassified");
+        original.states()[255]="minecraft:oak_log,axis=x";
+        var rotated=new TileStore(root);
+        try(rotated){rotated.offer(original);}
+        var horizontal=new SurfaceTile(target);
+        check(rotated.writes.get()==1 && horizontal.image.getRGB(255,255)==vertical.image.getRGB(255,255)
+                && "minecraft:oak_log,axis=x".equals(horizontal.states[end]),"orientation-only update");
+        check("minecraft:oak_planks".equals(horizontal.states[end-16]),"preserve neighbor state");
+        var duplicate=new TileStore(root);
+        try(duplicate){duplicate.offer(original);}
+        check(duplicate.writes.get()==0,"skip unchanged block states");
+        for(int i=0;i<300;i++)
+            horizontal.set(i%256,i/256,0xff000000,(byte)7,(short)0,"test:block_"+i);
+        horizontal.save(target);
+        var many=new SurfaceTile(target);
+        check("test:block_299".equals(many.states[299]) && horizontal.states[end].equals(many.states[end]),
+                "two-byte indices");
         byte[] bytes=Files.readAllBytes(target);
+        int offset=45+java.nio.ByteBuffer.wrap(bytes).getInt(33);
+        check(java.nio.ByteBuffer.wrap(bytes).getInt(offset+4)==SurfaceTile.BLOCKS,"palette after material data");
+        bytes[offset+10]^=1;
+        Files.write(target,bytes);
+        try { new SurfaceTile(target); throw new AssertionError("accepted damaged palette"); }
+        catch(IOException expected){assertions++;}
+        bytes[offset+10]^=1;
         bytes[48]^=1;
         Files.write(target,bytes);
         try { new SurfaceTile(target); throw new AssertionError("accepted damaged surface"); }
@@ -152,7 +182,7 @@ public final class MapTest {
             try (var server=new MapHttp("127.0.0.1",0,root,state("Campfire"),fallback);
                  var client=HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).connectTimeout(Duration.ofSeconds(4)).build()) {
                 String base="http://127.0.0.1:"+server.port();
-                for(String path:List.of("/","/style.css","/logo.svg","/logo","/favicon","/app.js","/detail.js","/api/state","/tiles/overworld/-1/-1.png")) {
+                for(String path:List.of("/","/style.css","/logo.svg","/logo","/favicon","/app.js","/pack.js","/detail.js","/api/state","/tiles/overworld/-1/-1.png")) {
                     var res=client.send(HttpRequest.newBuilder(URI.create(base+path)).build(),HttpResponse.BodyHandlers.ofByteArray());
                     check(res.statusCode()==200 && res.body().length>0,path);
                     if(path.endsWith(".png")) check(ImageIO.read(new ByteArrayInputStream(res.body())).getWidth()==256,"PNG format");

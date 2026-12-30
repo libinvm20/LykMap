@@ -17,7 +17,7 @@ final class TileStore implements AutoCloseable {
         String id() { return dimension + "/" + x + "/" + z; }
         Path path(Path root) { return root.resolve(dimension).resolve(x + "_" + z + ".png"); }
     }
-    record Sample(String dimension, int cx, int cz, int[] colors, short[] heights, byte[] materials) {
+    record Sample(String dimension, int cx, int cz, int[] colors, short[] heights, byte[] materials, String[] states) {
         Key tile() { return new Key(dimension, Math.floorDiv(cx,16), Math.floorDiv(cz,16)); }
     }
     record Changes(long revision, List<String> tiles) {}
@@ -99,7 +99,7 @@ final class TileStore implements AutoCloseable {
         int ox = Math.floorMod(sample.cx(),16)*16, oz = Math.floorMod(sample.cz(),16)*16;
         for (int i=0; i<256; i++) {
             int x = ox + i%16, z = oz + i/16;
-            if (image.set(x,z,shade(sample,i),sample.materials[i],sample.heights[i])) dirty.add(key);
+            if (image.set(x,z,shade(sample,i),sample.materials[i],sample.heights[i],sample.states[i])) dirty.add(key);
         }
     }
 

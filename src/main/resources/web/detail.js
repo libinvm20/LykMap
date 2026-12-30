@@ -18,8 +18,10 @@ const LykDetail=(()=>{
     if(!window.DecompressionStream || blob.size<46)return;
     const head=new DataView(await blob.slice(33,42).arrayBuffer());
     const size=head.getUint32(0);
-    if(head.getUint32(4)===0x6c794d44 && head.getUint8(8)===1 && size>1 && size<=3*N+1024 && size+45<=blob.size)
+    if(head.getUint32(4)===0x6c794d44 && head.getUint8(8)===1 && size>1 && size<=3*N+1024 && size+45<=blob.size){
       packs.set(img,new Uint8Array(await blob.slice(42,41+size).arrayBuffer()));
+      await LykPack.attach(img,blob,45+size);
+    }
   }
   async function unpack(bytes) {
     const reader=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
@@ -52,6 +54,9 @@ const LykDetail=(()=>{
       });
     }
     sources.set(img,s);
+    LykPack.prepare(img,s,()=>{
+      if(sources.get(img)===s){s.id=++serial;schedule();}
+    });
     if(sources.size>24)sources.delete(sources.keys().next().value);
     return s;
   }
@@ -179,7 +184,8 @@ const LykDetail=(()=>{
       const i=(z+PAD)*STRIDE+x+PAD,kind=kinds[i];
       if(!kind)continue;
       const k=4*(((z0+z)&255)*256+((x0+x)&255));
-      const seed=hash(x0+x,z0+z), pat=texture(kind,seed%12,q);
+      const seed=hash(x0+x,z0+z),face=LykPack.face(neighbors[4],k/4,kind,seed,q);
+      const size=Math.min(q,16),pat=face?null:texture(kind,seed%12,size);
       const north=kinds[i-STRIDE],south=kinds[i+STRIDE],west=kinds[i-1],east=kinds[i+1];
       const h=heights[i];
       const foliage=kind===2, water=kind===3, bank=kind===4||kind===5;
@@ -222,12 +228,25 @@ const LykDetail=(()=>{
         r+=excess*.47;g-=excess*.22;b+=excess*.12;
       }
       const edge=q>>2;
+      // Apply biome colors only to tint masks. Opaque, untinted faces keep their pack colors.
+      const divisor=water?176:foliage?166:174;
+      const tr=face?.tint?r/divisor:1,tg=face?.tint?g/divisor:1,tb=face?.tint?b/divisor:1;
       for(let v=0;v<q;v++) {
         let dest=4*((z*q+v)*width+x*q);
         const row=v<edge?top*(1-v/edge):v>=q-edge?bottom*(1-(q-1-v)/edge):0;
         for(let u=0;u<q;u++,dest+=4){
           const rim=row+(u<edge?left*(1-u/edge):u>=q-edge?right*(1-(q-1-u)/edge):0);
-          const val=pat[v*q+u];
+          if(face){
+            const raw=face.pixels,at=(v*q+u)*4,alpha=raw[at+3]/255;
+            const lit=(1+ambient-shadow+(face.tint?variety:0))*(1+rim*.004);
+            const behind=(1-alpha)*(foliage ? .50 : 1);
+            pixels[dest]=(raw[at]*tr*alpha+r*behind)*lit;
+            pixels[dest+1]=(raw[at+1]*tg*alpha+g*behind)*lit;
+            pixels[dest+2]=(raw[at+2]*tb*alpha+b*behind)*lit;
+            pixels[dest+3]=255;
+            continue;
+          }
+          const val=pat[Math.floor(v*size/q)*size+Math.floor(u*size/q)];
           const change=light*(val+rim)*.004;
           const tint=light+change;
           const gleam=water?Math.max(0,val*.92+rim*.98):Math.max(0,change)*15;
@@ -249,7 +268,8 @@ const LykDetail=(()=>{
     // Stay on the overview in that case so evicted tiles cannot trigger a decode loop.
     const span=(from,to)=>(((to+1)*SIDE+PAD-1)>>8)-((from*SIDE-PAD)>>8)+1;
     if(span(x0,x1)*span(z0,z1)>24)return;
-    let q=zoom>=9.5?16:zoom>=5.6?8:4;
+    const max=LykPack.resolution;
+    let q=max>32&&zoom*dpr>=48?64:max>16&&zoom*dpr>=24?32:zoom>=9.5?16:zoom>=5.6?8:4;
     const count=(x1-x0+1)*(z1-z0+1);
     while(count*(SIDE*q)**2*4>LIMIT&&q>2)q>>=1;
     if(count*(SIDE*q)**2*4>LIMIT)return;
