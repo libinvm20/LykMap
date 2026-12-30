@@ -1,0 +1,15 @@
+.gradle/
+build/
+run/
+.idea/
+*.iml
+.classpath
+.project
+.settings/
+LykMap-preview.html
+.codex/
+upload/
+logs/
+dist/
+.env
+.env.*
