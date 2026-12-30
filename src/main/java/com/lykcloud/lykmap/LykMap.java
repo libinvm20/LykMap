@@ -1,6 +1,9 @@
 package com.lykcloud.lykmap;
 
 import com.google.gson.JsonParser;
+import net.minecraft.commands.arguments.IntegerArgument;
+import com.mojang.brigadier.context.CommandContext;
+import static net.minecraft.commands.arguments.IntegerArgument.getInteger;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -16,6 +19,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.commands.CommandPermissionLevels;
 import net.minecraft.world.level.Level;
@@ -56,13 +60,53 @@ public final class LykMap implements ModInitializer {
         });
         CommandRegistrationCallback.EVENT.register((dispatcher, context, selection) -> {
             var root = Commands.literal("lykmap");
-            for (String op : List.of("start","stop","status","render","pause","resume","reload","url")) {
+            for (String op : List.of("start","stop","status","render","pause","resume","reload","url","cancelrender")) {
                 var node = Commands.literal(op).executes(c -> execute(c.getSource(), op));
                 if (!op.equals("url")) node.requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_ADMINS));
                 root.then(node);
             }
+            var radius = Commands.literal("radiusrender")
+                    .requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_ADMINS));
+            var coord = IntegerArgument.integer(-30_000_000,30_000_000);
+            var size = IntegerArgument.integer(1,RadiusRender.MAX_RADIUS);
+            radius.then(Commands.argument("x_or_radius",coord)
+                    .executes(c -> renderRadius(c,null,true))
+                    .then(Commands.argument("z",coord).then(Commands.argument("radius",size)
+                            .executes(c -> renderRadius(c,null,false)))));
+            for (String world : Settings.WORLDS) {
+                radius.then(Commands.literal(world).then(Commands.argument("x",coord)
+                        .then(Commands.argument("z",coord).then(Commands.argument("radius",size)
+                                .executes(c -> renderRadius(c,world,false))))));
+            }
+            root.then(radius);
             dispatcher.register(root);
         });
+    }
+
+    private static int renderRadius(CommandContext<CommandSourceStack> c, String dimension, boolean here) {
+        var source = c.getSource();
+        try {
+            var e = active;
+            if (e == null || e.http == null) throw new IllegalStateException("Stopped. Use /lykmap start");
+            if (e.radius != null && !e.radius.finished())
+                throw new IllegalStateException("A radius render is active. Check /lykmap status or use /lykmap cancelrender");
+            ServerLevel world = dimension == null ? source.getLevel() : e.server.getLevel(switch (dimension) {
+                case "nether" -> Level.NETHER;
+                case "end" -> Level.END;
+                default -> Level.OVERWORLD;
+            });
+            if (world == null) throw new IllegalArgumentException("Dimension unavailable");
+            int x = here ? (int)Math.floor(source.getPosition().x) : getInteger(c,dimension == null ? "x_or_radius" : "x");
+            int z = here ? (int)Math.floor(source.getPosition().z) : getInteger(c,"z");
+            int size = getInteger(c,here ? "x_or_radius" : "radius");
+            e.radius = new RadiusRender(world,x,z,size);
+            String reply = "LykMap • " + e.radius.describe() + (e.paused ? " (paused)" : "");
+            source.sendSuccess(() -> Component.literal(reply),false);
+            return 1;
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            source.sendFailure(Component.literal("LykMap • " + ex.getMessage()));
+            return 0;
+        }
     }
 
     public static void changed(LevelChunk chunk, BlockPos pos) {
@@ -115,6 +159,16 @@ public final class LykMap implements ModInitializer {
         final LinkedHashSet<LevelChunk> pending = new LinkedHashSet<>();
         final Map<UUID,String> skins = new HashMap<>();
         Settings settings;
+        RadiusRender radius;
+        int branding;
+        MapHttp.Branding images() throws IOException {
+            var folder = config.resolveSibling("lykmap");
+            if (java.nio.file.Files.notExists(folder)) {
+                try { java.nio.file.Files.createDirectories(folder); }
+                catch (IOException ex) { LOG.warn("Cannot create optional branding directory {}",folder,ex); }
+            }
+            return MapHttp.Branding.read(folder, FabricLoader.getInstance().getGameDir());
+        }
         MapHttp http;
         TileStore tiles;
         boolean paused, throttled;
@@ -140,11 +194,13 @@ public final class LykMap implements ModInitializer {
 
         void start(Settings s) throws IOException {
             if (http != null) throw new IllegalStateException("Already running");
+            var images = images();
+            branding = images.revision();
             tiles = new TileStore(cache);
             settings = s;
             paused = throttled = false;
             sampled = 0;
-            try { http = new MapHttp(s.bind(),s.port(),cache,snapshot()); }
+            try { http = new MapHttp(s.bind(),s.port(),cache,snapshot(),images); }
             catch (IOException | RuntimeException ex) { tiles.close(); tiles = null; throw ex; }
             pending.addAll(loaded.keySet());
             LOG.info("LykMap listening at {}:{} ({} loaded chunks)",s.bind(),s.port(),loaded.size());
@@ -155,19 +211,24 @@ public final class LykMap implements ModInitializer {
             http = null;
             if (tiles != null) tiles.close();
             tiles = null;
+            radius = null;
             pending.clear();
             skins.clear();
         }
 
         void reload() throws IOException {
             Settings candidate = Settings.load(config);
+            var images = images();
             if (!settings.bind().equals(candidate.bind()) || settings.port() != candidate.port()) {
                 // Bind first. If binding fails, the existing map stays reachable.
                 MapHttp replacement = new MapHttp(candidate.bind(),candidate.port(),cache,
-                        new MapHttp.State(candidate.title(),"starting",List.of(),List.of(),new TileStore.Changes(0,List.of())));
+                        new MapHttp.State(candidate.title(),"starting",List.of(),List.of(),new TileStore.Changes(0,List.of()),
+                                0,"clear",Map.of(),candidate.shareUrl(),images.revision()),images);
                 http.close();
                 http = replacement;
             }
+            branding = images.revision();
+            http.rebrand(images);
             settings = candidate;
             skins.clear();
             http.publish(snapshot());
@@ -182,13 +243,19 @@ public final class LykMap implements ModInitializer {
             if (op.equals("start")) { start(Settings.load(config)); return "Started at " + settings.url(); }
             if (op.equals("status")) return status() + " | loaded " + loaded.size() +
                     (tiles == null ? "" : " | queued " + pending.size() + " | worker queue " + tiles.backlog()
-                    + " | sampled " + sampled + " | PNG writes " + tiles.writes + " | I/O errors " + tiles.errors);
+                    + " | sampled " + sampled + " | PNG writes " + tiles.writes + " | I/O errors " + tiles.errors)
+                    + (radius == null ? "" : " | " + radius.describe());
             if (http == null) throw new IllegalStateException("Stopped. Use /lykmap start");
             return switch (op) {
                 case "stop" -> { stop(); yield "Stopped"; }
                 case "pause" -> { paused = true; yield "Terrain paused. Player updates continue"; }
                 case "resume" -> { paused = false; yield "Automatic rendering enabled"; }
                 case "reload" -> { reload(); yield "Configuration reloaded"; }
+                case "cancelrender" -> {
+                    if (radius == null || radius.finished()) throw new IllegalStateException("No active radius render");
+                    radius = null;
+                    yield "Radius render cancelled. Live updates continue";
+                }
                 case "render" -> {
                     pending.addAll(loaded.keySet());
                     yield pending.size() + " loaded chunks queued" + (paused ? " (paused)" : "");
@@ -208,6 +275,10 @@ public final class LykMap implements ModInitializer {
             }
             if (throttled || paused) return;
             long deadline = System.nanoTime() + 1_500_000L;
+            if (radius != null && !radius.finished()) radius.tick(tiles,chunk -> {
+                if (loaded.containsKey(chunk)) pending.add(chunk);
+                else load(chunk);
+            });
             for (int i=0; i<settings.chunksPerTick() && !pending.isEmpty() && tiles.hasCapacity(); i++) {
                 if (System.nanoTime() >= deadline) break;
                 var chunk = pending.removeFirst();
@@ -245,9 +316,26 @@ public final class LykMap implements ModInitializer {
                     }
                     hash = skins.get(p.getUUID());
                 }
-                players.add(new MapHttp.Player(p.getGameProfile().name(),world,p.getBlockX(),p.getBlockY(),p.getBlockZ(),hash));
+                String held = null;
+                if (settings.heldItem()) {
+                    var stack = p.getMainHandItem();
+                    held = stack.isEmpty() ? "Empty hand" : stack.getItemName().getString();
+                }
+                players.add(new MapHttp.Player(p.getGameProfile().name(),world,p.getBlockX(),p.getBlockY(),p.getBlockZ(),hash,
+                        settings.health() ? p.getHealth() : null, settings.health() ? p.getMaxHealth() : null,
+                        settings.armor() ? p.getArmorValue() : null, held));
             }
-            return new MapHttp.State(settings.title(),status(),players,markers,tiles.changes());
+            var borders = new HashMap<String,MapHttp.Border>();
+            for (ServerLevel level : server.getAllLevels()) {
+                String id = dimension(level.dimension());
+                if (id == null) continue;
+                var border = level.getWorldBorder();
+                borders.put(id,new MapHttp.Border(border.getMinX(),border.getMinZ(),border.getMaxX(),border.getMaxZ()));
+            }
+            var overworld = server.overworld();
+            String weather = overworld.isThundering() ? "thunder" : overworld.isRaining() ? "rain" : "clear";
+            return new MapHttp.State(settings.title(),status(),players,markers,tiles.changes(),
+                    Math.floorMod(overworld.getOverworldClockTime(),24000L),weather,borders,settings.shareUrl(),branding);
         }
     }
 

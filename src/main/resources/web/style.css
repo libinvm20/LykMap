@@ -29,6 +29,12 @@ header,#world,aside,#controls,#readouts,footer,#message,#follow{position:fixed;z
 .server span{max-width:165px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #light,footer i{display:block;width:7px;height:7px;border-radius:50%;background:#f3bb61;box-shadow:0 0 0 3px #f3bb6118;flex:none}
 .connected #light,.connected footer i{background:#68e7a6;box-shadow:0 0 0 3px #68e7a61a}
+#serverLogo{object-fit:contain;border-radius:7px;image-rendering:pixelated}
+#conditions{position:fixed;z-index:2;display:flex;align-items:center;top:calc(var(--gutter) + 70px);left:var(--gutter);height:39px;border-radius:11px;padding:0 14px;gap:9px;font-size:13px;font-weight:580;font-variant-numeric:tabular-nums}
+#conditions svg{color:#92d6ff;width:18px;height:18px}
+#conditions[data-sky=sun] svg{color:#ffd073}
+#conditions[data-sky=thunder] svg{color:#d6bcff}
+#weather{color:#d0dae1}
 #world{left:50%;transform:translateX(-50%);top:calc(var(--gutter) + 4px);z-index:4}
 #worldButton{height:51px;min-width:179px;gap:14px;font-size:15px;font-weight:620;padding:0 15px}
 #worldButton svg{margin-left:auto;color:var(--muted);width:17px}
@@ -65,8 +71,16 @@ header,#world,aside,#controls,#readouts,footer,#message,#follow{position:fixed;z
 .row .go>span:nth-child(2){min-width:0;display:flex;flex-direction:column;gap:4px}
 .row .go strong{font-size:14px;font-weight:590;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row .go small{font-size:11.5px;color:#afbec8;white-space:pre;font-variant-numeric:tabular-nums}
+.row.detailed .go{height:78px;gap:11px}
+.row.detailed .go>span:nth-child(2){flex:1;gap:3px;overflow:hidden}
+.stats{display:flex;align-items:center;gap:4px;font-size:11.5px;color:#dce7ec;font-variant-numeric:tabular-nums;white-space:nowrap}
+.stats svg{width:12px;height:12px;color:#ff8389}
+.stats svg:has(use[href="#shield"]){color:#a3cbfb}
+.stats span+svg{margin-left:5px}
+.stats .item{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#c4d2d9}
+.stats .item:not(:first-child){margin-left:3px;border-left:1px solid #ffffff30;padding-left:7px}
 .row .cube{width:16px;height:18px;margin-left:auto}
-.row .track{width:33px;height:33px;border-radius:8px;color:#a6b6c1}
+.row .track{flex:none;width:33px;height:33px;border-radius:8px;color:#a6b6c1}
 .row .track:hover,.row .track[aria-pressed=true]{color:var(--green);background:#60ecad15}
 .empty{text-align:center;margin:22px 0;color:var(--muted);font-size:13px}
 .face,.mark{display:block;width:35px;height:35px;flex:none;position:relative;border-radius:6px;overflow:hidden;background:#273b47}
@@ -80,6 +94,14 @@ header,#world,aside,#controls,#readouts,footer,#message,#follow{position:fixed;z
 #readouts{left:var(--gutter);display:flex;align-items:flex-start;flex-direction:column;gap:14px}
 #scale{text-align:center;font-size:12px;font-weight:650;text-shadow:0 1px 3px #000,0 0 6px #0009;margin-left:3px;white-space:nowrap}
 #scale div{height:7px;border:2px solid white;border-top:0;width:100px;filter:drop-shadow(0 1px 2px #0019)}
+#location{display:flex;overflow:hidden;border-radius:12px}
+#location button{border-radius:0}
+#location svg{width:17px;height:17px;color:#c8d5dc}
+#coords svg{margin-left:4px}
+#share{width:46px;border-left:1px solid var(--edge)}
+#location button:hover svg{color:var(--green)}
+#notice{position:fixed;z-index:6;top:calc(var(--gutter) + 124px);left:var(--gutter);padding:11px 14px;font-weight:560;font-size:13px;color:var(--green);border-radius:12px}
+#notice input{display:block;margin-top:8px;user-select:text;width:min(320px,70vw);padding:7px;border:0;background:#273b47;color:white}
 #coords{font:600 14px ui-monospace,Consolas,monospace;font-variant-numeric:tabular-nums;display:flex;gap:10px;align-items:center;padding:13px 17px;border-radius:12px}
 #coords span{color:var(--green)}
 #coords output{min-width:3ch}
@@ -106,6 +128,10 @@ footer.panel{border-radius:10px;font-size:12px;color:#bbc8cf;padding:9px 14px;ba
 @media(max-height:670px){#compass{display:none}#rows{max-height:calc(100dvh - 394px)}:root{--btn:39px;--gutter:14px}}
 @media(max-width:715px){
  :root{--gutter:13px;--btn:41px}
+ #conditions{left:auto;right:var(--gutter);top:72px;height:46px;padding:0 11px;gap:7px;font-size:12px}
+ #conditions em{margin:0 1px}
+ #notice{top:130px}
+ #share{width:41px}
  #brand{padding:0 13px 0 8px;gap:6px;height:48px;border-radius:12px}
  #brand img{width:31px;height:31px}#brand strong{font-size:20px}
  #world{top:var(--gutter);right:var(--gutter);left:auto}
@@ -117,7 +143,9 @@ footer.panel{border-radius:10px;font-size:12px;color:#bbc8cf;padding:9px 14px;ba
  .tabs{height:45px;padding:0 12px}
  #rows{max-height:min(40dvh,320px)}
  #compass{display:none}
- #coords{padding:10px 12px;font-size:12px;gap:7px}
+ #coords{padding:12px 10px;font-size:clamp(10px,3vw,12px);gap:5px}
+ #coords em{margin:0 2px}
+ #coords svg{margin-left:1px}
  #readouts{gap:10px}
  #pins .face,#pins .mark{height:29px;width:29px}
  #pins .name{font-size:11px}
@@ -127,3 +155,8 @@ footer.panel{border-radius:10px;font-size:12px;color:#bbc8cf;padding:9px 14px;ba
  #fullscreen{display:none}
 }
 @media(max-height:490px){#directory:not(.collapsed){max-height:calc(100dvh - 90px);overflow:auto}#rows{max-height:33vh}#scale,footer.panel,#fullscreen{display:none}}
+
+@media(max-width:400px){body:has(#directory:not(.collapsed)) #conditions{display:none}}
+@media(max-width:365px){#conditions{gap:5px;padding:0 8px}#conditions svg{width:15px}#conditions em{display:none}#location{max-width:calc(100vw - 78px)}#coords{gap:3px;padding-inline:7px}#share{width:35px}}
+@media(max-width:332px){#conditions{font-size:11px;gap:4px}#coords em{display:none}#coords svg{display:none}}
+@media(min-width:716px) and (max-width:830px){footer.panel{bottom:calc(var(--gutter) + 53px)}#follow{bottom:calc(var(--gutter) + 104px)}}

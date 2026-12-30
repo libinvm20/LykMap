@@ -11,7 +11,8 @@ import java.util.Properties;
 import java.util.Set;
 
 record Settings(String bind, int port, String publicUrl, String title, boolean autoStart,
-                boolean players, boolean skins, int chunksPerTick, int pauseMillis,
+                boolean players, boolean skins, boolean health, boolean armor, boolean heldItem,
+                int chunksPerTick, int pauseMillis,
                 List<Marker> markers) {
     record Marker(String name, String dimension, int x, int z, boolean spawn) {}
     static final Set<String> WORLDS = Set.of("overworld", "nether", "end");
@@ -25,6 +26,10 @@ record Settings(String bind, int port, String publicUrl, String title, boolean a
             autoStart=true
             showPlayers=true
             showSkins=true
+            showHealth=true
+            showArmor=true
+            showHeldItem=true
+            # Optional images: config/lykmap/logo.png and config/lykmap/favicon.png
             chunksPerTick=2
             pauseAboveMspt=45
             # Add one uniquely named property per marker. Dimensions: overworld, nether, end
@@ -58,8 +63,14 @@ record Settings(String bind, int port, String publicUrl, String title, boolean a
         return new Settings(bind, number(p, "port", 8100, 1, 65535), url,
                 p.getProperty("title", "Campfire SMP").trim(), bool(p,"autoStart"),
                 bool(p, "showPlayers"), bool(p, "showSkins"),
+                bool(p, "showHealth"), bool(p, "showArmor"), bool(p, "showHeldItem"),
                 number(p,"chunksPerTick",2,1,8), number(p,"pauseAboveMspt",45,10,50),
                 List.copyOf(markers));
+    }
+
+    // Do not broadcast credentials or other parameters from a proxy URL to viewers.
+    String shareUrl() {
+        return publicUrl.split("[?#]",2)[0];
     }
 
     String url() {

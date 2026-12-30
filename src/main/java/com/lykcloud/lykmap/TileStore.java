@@ -25,7 +25,8 @@ final class TileStore implements AutoCloseable {
     }
     record Changes(long revision, List<String> tiles) {}
 
-    private final ArrayBlockingQueue<Sample> queue = new ArrayBlockingQueue<>(128);
+    @FunctionalInterface private interface Work { void run() throws IOException; }
+    private final ArrayBlockingQueue<Work> queue = new ArrayBlockingQueue<>(128);
     private final LinkedHashMap<Key,BufferedImage> cache = new LinkedHashMap<>(32, 0.75f, true);
     private final Set<Key> dirty = new LinkedHashSet<>();
     private final Set<String> changed = new LinkedHashSet<>();
@@ -43,7 +44,11 @@ final class TileStore implements AutoCloseable {
     }
 
     boolean hasCapacity() { return running && queue.remainingCapacity() > 0; }
-    boolean offer(Sample sample) { return running && queue.offer(sample); }
+    boolean offer(Sample sample) { return running && queue.offer(() -> merge(sample)); }
+    // Decode one detached saved chunk on the same worker that encodes PNGs.
+    java.util.concurrent.CompletableFuture<Sample> decode(java.util.function.Supplier<Sample> job) {
+        return java.util.concurrent.CompletableFuture.supplyAsync(job, command -> queue.add(command::run));
+    }
     int backlog() { return queue.size(); }
 
     private synchronized void markChanged(Key key) {
@@ -61,8 +66,8 @@ final class TileStore implements AutoCloseable {
         long deadline = System.nanoTime() + 750_000_000L;
         while (running || !queue.isEmpty()) {
             try {
-                Sample sample = queue.poll(200, TimeUnit.MILLISECONDS);
-                if (sample != null) merge(sample);
+                Work work = queue.poll(200, TimeUnit.MILLISECONDS);
+                if (work != null) work.run();
             } catch (InterruptedException ignored) {
                 // Finish the queued work before closing.
             } catch (Exception ex) { warn(ex); }

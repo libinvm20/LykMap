@@ -8,8 +8,8 @@ web = project / 'src/main/resources/web'
 def read(name):
     return (web / name).read_text(encoding='utf-8')
 
-page = read('index.html').replace('/logo.svg', 'data:image/svg+xml;base64,' +
-                                  b64encode((web / 'logo.svg').read_bytes()).decode())
+img = 'data:image/svg+xml;base64,' + b64encode((web / 'logo.svg').read_bytes()).decode()
+page = read('index.html').replace('"/logo"', '"'+img+'"').replace('"/favicon"', '"'+img+'"')
 page = page.replace('<link rel="stylesheet" href="/style.css">', '<style>' + read('style.css') + '</style>')
 preview = (project / 'tools/preview.js').read_text(encoding='utf-8')
 page = page.replace('<script src="/app.js"></script>', '<script>\n' + preview + '\n' + read('app.js') + '\n</script>')

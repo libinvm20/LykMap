@@ -2,10 +2,10 @@
 window.lykPreview=(()=>{
   const {sin,cos,floor,abs,max,min,hypot}=Math;
   const players=[
-    {name:'LibinVM',x:-81,y:73,z:-47,dimension:'overworld'},
-    {name:'EmberFox',x:73,y:65,z:50,dimension:'overworld'},
-    {name:'Oakley',x:-116,y:66,z:78,dimension:'overworld'},
-    {name:'NovaSky',x:61,y:92,z:-94,dimension:'overworld'}
+    {name:'LibinVM',maxHealth:20,health:20,armor:18,heldItem:'Iron Sword',x:-81,y:73,z:-47,dimension:'overworld'},
+    {name:'EmberFox',maxHealth:20,health:16,armor:12,heldItem:'Oak Planks',x:73,y:65,z:50,dimension:'overworld'},
+    {name:'Oakley',maxHealth:20,health:19,armor:7,heldItem:'Torch',x:-116,y:66,z:78,dimension:'overworld'},
+    {name:'NovaSky',maxHealth:20,health:20,armor:0,heldItem:'Empty hand',x:61,y:92,z:-94,dimension:'overworld'}
   ];
   const markers=[
     {name:'World spawn',x:0,z:0,dimension:'overworld',spawn:true},
@@ -123,9 +123,12 @@ window.lykPreview=(()=>{
   }
   function start(update) {
     let n=0;
+    const edge=r=>({minX:-r,minZ:-r,maxX:r,maxZ:r});
+    const borders={overworld:230,nether:115,end:140};
+    for(const id of Object.keys(borders))borders[id]=edge(borders[id]);
     function publish(){
       const list=players.map((p,i)=>({...p,x:p.x+Math.round(6*sin(n/6+i)),z:p.z+Math.round(5*cos(n/7+i))}));
-      update({title:'Campfire SMP',status:'live',players:list,markers,changes:{revision:0,tiles:[]}});
+      update({title:'Campfire SMP',borders,dayTime:(2550+n*20)%24000,weather:'clear',status:'live',players:list,markers,changes:{revision:0,tiles:[]}});
       n++;
     }
     publish();setInterval(publish,1000);

@@ -26,11 +26,16 @@ public final class MapTest {
         var defaults=Settings.load(file);
         check(defaults.port()==8100 && defaults.bind().equals("127.0.0.1"),"local defaults");
         check(defaults.markers().isEmpty() && defaults.autoStart(),"no fake markers");
+        check(defaults.health() && defaults.armor() && defaults.heldItem(),"player stats defaults");
+        Files.writeString(file,"showHealth=false\nshowArmor=false\nshowHeldItem=false\npublicUrl=https://map.example.com/?key=ignored#anchor\n");
+        var privateMap=Settings.load(file);
+        check(privateMap.shareUrl().equals("https://map.example.com/"),"omit URL parameters");
+        check(!privateMap.health() && !privateMap.armor() && !privateMap.heldItem(),"privacy switches");
         Files.writeString(file,"marker.shop=nether,-10,2,Shop, east\nshowSkins=false\n");
         var custom=Settings.load(file);
         check(custom.markers().getFirst().x()==-10 && !custom.skins(),"custom settings");
         check(custom.markers().getFirst().name().equals("Shop, east"),"marker name");
-        for (String invalid : List.of("port=0","marker.err=other,1,2,no","showPlayers=fales","chunksPerTick=100")) {
+        for (String invalid : List.of("port=0","marker.err=other,1,2,no","showPlayers=fales","showArmor=yes","chunksPerTick=100")) {
             Files.writeString(file,invalid);
             try { Settings.load(file); throw new AssertionError("Accepted " + invalid); }
             catch (IllegalArgumentException expected) { assertions++; }
@@ -74,8 +79,9 @@ public final class MapTest {
     }
 
     static MapHttp.State state(String title) {
-        return new MapHttp.State(title,"live",List.of(new MapHttp.Player("Tester","overworld",-23,72,18,null)),
-                List.of(new Settings.Marker("World spawn","overworld",0,0,true)),new TileStore.Changes(0,List.of()));
+        return new MapHttp.State(title,"live",List.of(new MapHttp.Player("Tester","overworld",-23,72,18,null,18.5f,20f,15,"Iron Sword")),
+                List.of(new Settings.Marker("World spawn","overworld",0,0,true)),new TileStore.Changes(0,List.of()),
+                6000L,"rain",Map.of("overworld",new MapHttp.Border(-50,-50,50,50)),"",0);
     }
 
     @org.junit.jupiter.api.Test
@@ -84,13 +90,38 @@ public final class MapTest {
         try {
             config(root);
             cache(root);
-            try (var server=new MapHttp("127.0.0.1",0,root,state("Campfire"));
+            check(RadiusRender.intersects(0,0,16,1,0),"tangent chunk");
+            check(!RadiusRender.intersects(0,0,16,1,1),"outside circle");
+            check(RadiusRender.intersects(-1,-1,1,0,-1),"negative edge");
+            check(!RadiusRender.intersects(-1,-1,1,0,0),"negative corner");
+            check(Terrain.palette("minecraft:jungle",0.8f,true).grass() !=
+                    Terrain.palette("minecraft:plains",0.8f,true).grass(),"biome grass colors");
+            check(Terrain.palette("minecraft:savanna",0.8f,false).foliage() !=
+                    Terrain.palette("minecraft:taiga",0.8f,true).foliage(),"biome leaf colors");
+            Path branding=Files.createDirectory(root.resolve("branding"));
+            var fallback=MapHttp.Branding.read(branding,root);
+            try (var server=new MapHttp("127.0.0.1",0,root,state("Campfire"),fallback);
                  var client=HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).connectTimeout(Duration.ofSeconds(4)).build()) {
                 String base="http://127.0.0.1:"+server.port();
-                for(String path:List.of("/","/style.css","/logo.svg","/app.js","/api/state","/tiles/overworld/-1/-1.png")) {
+                for(String path:List.of("/","/style.css","/logo.svg","/logo","/favicon","/app.js","/api/state","/tiles/overworld/-1/-1.png")) {
                     var res=client.send(HttpRequest.newBuilder(URI.create(base+path)).build(),HttpResponse.BodyHandlers.ofByteArray());
                     check(res.statusCode()==200 && res.body().length>0,path);
                     if(path.endsWith(".png")) check(ImageIO.read(new ByteArrayInputStream(res.body())).getWidth()==256,"PNG format");
+                }
+                var json=client.send(HttpRequest.newBuilder(URI.create(base+"/api/state")).build(),HttpResponse.BodyHandlers.ofString()).body();
+                for (var field:List.of("\"health\":18.5","\"armor\":15","\"heldItem\":\"Iron Sword\"",
+                        "\"dayTime\":6000","\"weather\":\"rain\"","\"minX\":-50"))
+                    check(json.contains(field),field);
+                Path tile=sample(-1,-1,0).tile().path(root);
+                Files.copy(tile,root.resolve("server-icon.png"));
+                var inherited=MapHttp.Branding.read(branding,root);
+                check(inherited.revision()!=fallback.revision(),"server icon fallback");
+                Files.copy(sample(0,0,0).tile().path(root),branding.resolve("logo.png"));
+                Files.copy(tile,branding.resolve("favicon.png"));
+                server.rebrand(MapHttp.Branding.read(branding,root));
+                for (String endpoint:List.of("logo","favicon")) {
+                    var res=client.send(HttpRequest.newBuilder(URI.create(base+"/"+endpoint+"?v=1")).build(),HttpResponse.BodyHandlers.ofByteArray());
+                    check(Arrays.equals(res.body(),Files.readAllBytes(branding.resolve(endpoint+".png"))),"custom "+endpoint);
                 }
                 for(String path:List.of("/nope","/tiles/overworld/0/0.txt","/tiles/other/0/0.png","/tiles/%2E%2E/0/0.png","/map.properties")) {
                     var res=client.send(HttpRequest.newBuilder(URI.create(base+path)).build(),HttpResponse.BodyHandlers.discarding());

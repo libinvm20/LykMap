@@ -13,10 +13,44 @@ import java.util.regex.Pattern;
 
 /** HTTP operates exclusively on published data. No Minecraft objects are accessed here. */
 final class MapHttp implements AutoCloseable {
-    record Player(String name, String dimension, int x, int y, int z, String skin) {}
+    record Player(String name, String dimension, int x, int y, int z, String skin,
+                  Float health, Float maxHealth, Integer armor, String heldItem) {}
+    record Border(double minX, double minZ, double maxX, double maxZ) {}
     record State(String title, String status, List<Player> players, List<Settings.Marker> markers,
-                 TileStore.Changes changes) {}
+                 TileStore.Changes changes, long dayTime, String weather, Map<String,Border> borders,
+                 String publicUrl, int branding) {}
     private record Asset(String type, byte[] bytes) {}
+
+    record Branding(Asset logo, Asset favicon) {
+        static Branding read(Path folder, Path gameDir) throws IOException {
+            Asset logo = png(folder.resolve("logo.png"));
+            if (logo == null) logo = png(gameDir.resolve("server-icon.png"));
+            Asset favicon = png(folder.resolve("favicon.png"));
+            return new Branding(logo, favicon == null ? logo : favicon);
+        }
+        int revision() {
+            int a = logo == null ? 0 : Arrays.hashCode(logo.bytes);
+            int b = favicon == null ? 0 : Arrays.hashCode(favicon.bytes);
+            return 31*a + b;
+        }
+        private static Asset png(Path file) throws IOException {
+            if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return null;
+            try (var input = Files.newInputStream(file)) {
+                byte[] bytes = input.readNBytes(1_048_577);
+                if (bytes.length < 33 || bytes.length > 1_048_576) return invalid(file);
+                var header = java.nio.ByteBuffer.wrap(bytes);
+                if (header.getLong() != 0x89504e470d0a1a0aL || header.getInt() != 13
+                        || header.getInt() != 0x49484452) return invalid(file);
+                int w = header.getInt(), h = header.getInt();
+                if (w < 1 || h < 1 || w > 2048 || h > 2048) return invalid(file);
+                return new Asset("image/png",bytes);
+            }
+        }
+        private static Asset invalid(Path path) {
+            LykMap.LOG.warn("Ignoring invalid or oversized LykMap PNG {}", path);
+            return null;
+        }
+    }
 
     private static final Gson JSON = new Gson();
     private static final Pattern TILE = Pattern.compile("/tiles/(overworld|nether|end)/(-?\\d{1,6})/(-?\\d{1,6})\\.png");
@@ -26,11 +60,13 @@ final class MapHttp implements AutoCloseable {
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
     private final Semaphore streams = new Semaphore(32);
     private final Semaphore requests = new Semaphore(48);
+    private volatile Branding branding;
     private volatile byte[] latest;
     private volatile boolean open = true;
 
-    MapHttp(String bind, int port, Path root, State initial) throws IOException {
+    MapHttp(String bind, int port, Path root, State initial, Branding images) throws IOException {
         this.root = root;
+        branding = images;
         asset("/", "index.html", "text/html; charset=utf-8");
         asset("/app.js", "app.js", "text/javascript; charset=utf-8");
         asset("/style.css", "style.css", "text/css; charset=utf-8");
@@ -42,6 +78,7 @@ final class MapHttp implements AutoCloseable {
         http.start();
     }
 
+    void rebrand(Branding next) { branding = next; }
     int port() { return http.getAddress().getPort(); }
     void publish(State state) {
         latest = JSON.toJson(state).getBytes(StandardCharsets.UTF_8);
@@ -77,6 +114,10 @@ final class MapHttp implements AutoCloseable {
             try {
                 if (route.equals("/api/state")) { send(exchange,"application/json",latest); return; }
                 Asset a = assets.get(route);
+                if (route.equals("/logo") || route.equals("/favicon")) {
+                    a = route.equals("/logo") ? branding.logo : branding.favicon;
+                    if (a == null) a = assets.get("/logo.svg");
+                }
                 if (a != null) { send(exchange, a.type, a.bytes); return; }
                 var m = TILE.matcher(route);
                 if (!m.matches()) { exchange.sendResponseHeaders(404,-1); return; }

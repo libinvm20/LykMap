@@ -117,6 +117,7 @@
       for(let z=screenZ(0)%step;z<h;z+=step) {ctx.moveTo(0,z);ctx.lineTo(w,z);}
       ctx.strokeStyle='#10243355';ctx.lineWidth=1;ctx.stroke();
     }
+    if ($('border').checked && state.borders?.[world]) drawBorder(state.borders[world]);
     if(!any&&!pending&&online&&!anim) {
       if (!emptySince) { emptySince=Date.now();lastEmptyCheck=setTimeout(schedule,900); }
       if (Date.now()-emptySince>800) message('No mapped terrain here yet. Chunks appear as players explore.');
@@ -124,6 +125,19 @@
       if (online) message('');
       clearTimeout(lastEmptyCheck);emptySince=0;
     }
+  }
+  function drawBorder(b) {
+    // Keep paths small even when the vanilla border spans nearly 60 million blocks.
+    const x0=clamp(screenX(b.minX),-8,w+8), x1=clamp(screenX(b.maxX),-8,w+8);
+    const z0=clamp(screenZ(b.minZ),-8,h+8), z1=clamp(screenZ(b.maxZ),-8,h+8);
+    if(x0<0 && x1>w && z0<0 && z1>h) return;
+    ctx.save();
+    ctx.beginPath();ctx.rect(0,0,w,h);ctx.rect(x0,z0,x1-x0,z1-z0);
+    ctx.fillStyle='#081b36a0';ctx.fill('evenodd');
+    ctx.beginPath();ctx.rect(x0,z0,x1-x0,z1-z0);
+    ctx.lineWidth=4;ctx.strokeStyle='#103f5ce6';ctx.stroke();
+    ctx.setLineDash([10,6]);ctx.lineWidth=2.5;ctx.strokeStyle='#73efff';ctx.stroke();
+    ctx.restore();
   }
   function message(text) {
     $('message').hidden=!text;$('message').textContent=text;
@@ -177,6 +191,45 @@
     for (const b of $('worldList').children) b.setAttribute('aria-pressed', b.dataset.world===world);
     syncPins(); rows();schedule();
   }
+  function openLocation() {
+    const query=new URLSearchParams(location.hash.slice(1)), next=query.get('world');
+    if(!Object.hasOwn(worlds,next)||!['x','z','zoom'].every(k=>query.get(k)?.trim())) return false;
+    const [x,z,s]=['x','z','zoom'].map(k=>Number(query.get(k)));
+    if(![x,z,s].every(Number.isFinite)||Math.abs(x)>30000000||Math.abs(z)>30000000||s<=0) return false;
+    follow(null);changeWorld(next);
+    anim=pointer=null;cx=x;cz=z;zoom=clamp(s,minZoom,16);
+    schedule();return true;
+  }
+  window.addEventListener('hashchange',()=>{if(ready)openLocation();});
+  let noticeTimer;
+  async function copyText(value,label) {
+    const notice=$('notice'), input=notice.querySelector('input');
+    let copied=false;
+    try { await navigator.clipboard.writeText(value);copied=true; } catch {
+      // Plain HTTP and some embedded browsers require a selectable fallback.
+      input.value=value;notice.hidden=input.hidden=false;input.focus();input.select();
+      try { copied=document.execCommand('copy'); } catch {}
+    }
+    clearTimeout(noticeTimer);
+    notice.hidden=false;input.hidden=copied;
+    notice.querySelector('span').textContent=copied?label:'Select and copy';
+    if(copied) noticeTimer=setTimeout(()=>notice.hidden=true,2200);
+  }
+  function copyCoords(x,z) {
+    const pos='X '+Math.floor(x)+'  Z '+Math.floor(z);
+    copyText(pos,'Copied '+pos);
+  }
+  $('coords').onclick=()=>copyCoords(cx,cz);
+  canvas.oncontextmenu=e=>{
+    e.preventDefault();copyCoords(...fromScreen(e.clientX,e.clientY));
+  };
+  $('share').onclick=()=>{
+    const hash=new URLSearchParams({world,x:Math.floor(cx),z:Math.floor(cz),zoom:+zoom.toFixed(4)});
+    const url=new URL(state.publicUrl || location.href);
+    url.search='';url.username=url.password='';url.hash=hash.toString();
+    const offline=url.protocol==='file:';
+    copyText(offline?url.hash:url.href,offline?'Location fragment copied':'Map link copied');
+  };
   function locate(p,track=false) {
     if(!p) return;
     pointer=null;
@@ -213,6 +266,20 @@
     const m=el('span',p.spawn?'mark spawn':'mark');
     m.append(icon(p.spawn?'home':'pin'));return m;
   }
+  function playerDetails(row,p) {
+    const stats=row.querySelector('.stats');
+    const hp=p.health==null?'':(+p.health.toFixed(1))+'/'+(+p.maxHealth.toFixed(1));
+    const details=[hp && hp+' HP',p.armor!=null && p.armor+' armor',p.heldItem].filter(Boolean).join(' · ');
+    if(stats.dataset.values===details) return;
+    stats.dataset.values=details;stats.replaceChildren();stats.hidden=!details;
+    row.classList.toggle('detailed',!!details);
+    if(hp) stats.append(icon('heart'),el('span','',hp));
+    if(p.armor!=null) stats.append(icon('shield'),el('span','',p.armor));
+    if(p.heldItem) stats.append(el('span','item',p.heldItem));
+    const go=row.querySelector('.go');
+    go.title='Center on '+p.name+(details?' · '+details:'');
+    go.setAttribute('aria-label',go.title);
+  }
   function syncPins() {
     const wanted=new Set();
     for (const isPlayer of [false,true]) {
@@ -247,6 +314,7 @@
         const get=()=>people?player(p.name):state.markers.filter(m=>m.name.toLowerCase().includes(q))[index];
         const go=button(row,'go','Center on '+p.name,()=>locate(get()));
         const text=el('span');text.append(el('strong','',p.name),el('small'));
+        if(people) text.append(el('span','stats'));
         go.append(people?face(p):marker(p),text);
         if(p.dimension!==world) {
           const cube=el('span','cube '+p.dimension); cube.title=worlds[p.dimension];go.append(cube);
@@ -264,6 +332,7 @@
       const small=list.children[i].querySelector('small');
       const label='X '+p.x+(people?'   Y '+p.y:'')+'   Z '+p.z;
       if(small.textContent!==label) small.textContent=label;
+      if(people) playerDetails(list.children[i],p);
     });
   }
   function collapse(value) {
@@ -277,8 +346,23 @@
     $('filter').value='';$('filter').placeholder='Search '+next;$('filter').setAttribute('aria-label','Search '+next);
     rows();
   }
+  function conditions(data) {
+    const minutes=Math.floor(((data.dayTime+6000)%24000)*1440/24000);
+    const time=[Math.floor(minutes/60),minutes%60].map(v=>String(v).padStart(2,'0')).join(':');
+    const sky=data.weather==='clear'?(minutes<360||minutes>=1080?'moon':'sun'):data.weather;
+    const weather={clear:'Clear',rain:'Rain',thunder:'Thunder'}[data.weather];
+    $('clock').textContent=time;$('weather').textContent=weather;
+    $('conditions').hidden=false;$('conditions').dataset.sky=sky;
+    $('conditions').querySelector('use').setAttribute('href','#'+sky);
+    $('conditions').setAttribute('aria-label','Overworld, '+time+', '+weather);
+  }
   function update(data) {
+    if(!demo && state.branding!==data.branding) {
+      $('serverLogo').src='/logo?v='+data.branding;
+      $('favicon').href='/favicon?v='+data.branding;
+    }
     state=data; online=true;document.body.classList.add('connected');
+    conditions(data);
     const title=data.title || 'LykMap';
     if ($('server').textContent!==title) $('server').textContent=title;
     document.title='LykMap • '+title;
@@ -290,7 +374,8 @@
       if(home){world=home.dimension;cx=home.x;cz=home.z;}
       if(demo)zoom=mobile.matches?2:2.5;
       else zoom=mobile.matches?3:4;
-      changeWorld(world);ready=true;
+      if(!openLocation())changeWorld(world);
+      ready=true;
     }
     const changes=data.changes;
     if (revision!==changes.revision) {
@@ -321,13 +406,14 @@
   $('worldButton').onclick=()=>menu('worldList','worldButton',$('worldList').hidden);
   $('layerButton').onclick=()=>menu('layersMenu','layerButton',$('layersMenu').hidden);
   document.addEventListener('pointerdown',e=>{
+    if(!e.target.closest('#notice'))$('notice').hidden=true;
     if(!e.target.closest('#world'))menu('worldList','worldButton',false);
     if(!e.target.closest('#controls'))menu('layersMenu','layerButton',false);
   });
   $('collapse').onclick=()=>collapse(!$('contents').hidden);
   $('filter').oninput=rows;
   $('playersTab').onclick=()=>select('players');$('markersTab').onclick=()=>select('markers');
-  $('showPlayers').onchange=$('showMarkers').onchange=syncPins;$('grid').onchange=schedule;
+  $('showPlayers').onchange=$('showMarkers').onchange=syncPins;$('grid').onchange=$('border').onchange=schedule;
   $('in').onclick=()=>zoomAt(2);$('out').onclick=()=>zoomAt(.5);
   $('spawn').onclick=()=>locate(spawn());
   $('unfollow').onclick=()=>follow(null);
@@ -356,7 +442,7 @@
   canvas.onpointerleave=()=>{pointer=null;setCoords();};
   canvas.onlostpointercapture=canvas.onpointerup=canvas.onpointercancel=e=>pointers.delete(e.pointerId);
   document.onkeydown=e=>{
-    if(e.key==='Escape'){follow(null);menu('worldList','worldButton',false);menu('layersMenu','layerButton',false);return;}
+    if(e.key==='Escape'){$('notice').hidden=true;follow(null);menu('worldList','worldButton',false);menu('layersMenu','layerButton',false);return;}
     if(e.target.tagName==='INPUT'||e.ctrlKey||e.metaKey||e.altKey)return;
     if(['+','='].includes(e.key))zoomAt(2);else if(e.key==='-')zoomAt(.5);
     const delta={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowDown:[0,1],ArrowUp:[0,-1]}[e.key];
