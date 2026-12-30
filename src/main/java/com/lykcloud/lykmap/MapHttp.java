@@ -68,6 +68,7 @@ final class MapHttp implements AutoCloseable {
         this.root = root;
         branding = images;
         asset("/", "index.html", "text/html; charset=utf-8");
+        asset("/detail.js", "detail.js", "text/javascript; charset=utf-8");
         asset("/app.js", "app.js", "text/javascript; charset=utf-8");
         asset("/style.css", "style.css", "text/css; charset=utf-8");
         asset("/logo.svg", "logo.svg", "image/svg+xml");

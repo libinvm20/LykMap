@@ -19,7 +19,7 @@ public final class MapTest {
     private static TileStore.Sample sample(int cx,int cz,int color) {
         int[] rgb = new int[256];
         Arrays.fill(rgb,color);
-        return new TileStore.Sample("overworld",cx,cz,rgb,new short[256]);
+        return new TileStore.Sample("overworld",cx,cz,rgb,new short[256],new byte[256]);
     }
     private static void config(Path root) throws Exception {
         var file=root.resolve("map.properties");
@@ -78,6 +78,54 @@ public final class MapTest {
         check(image.getRGB(255,255)==0&&image.getRGB(0,0)==TileStore.shade(b,0),"preserve neighbor after eviction and restart");
     }
 
+    private static void surfaces(Path root) throws Exception {
+        check(Terrain.material("grass_block")==1 && Terrain.material("oak_leaves")==2,"grass vs tree");
+        check(Terrain.material("water")==3 && Terrain.material("dirt_path")==5,"water vs path");
+        check(Terrain.material("dark_oak_stairs")==6 && Terrain.material("cobblestone")==8,
+                "timber vs cobbles");
+        check(Terrain.material("stone_bricks")==9 && Terrain.material("spruce_log")==10,"brick vs log");
+        check(Terrain.material("unknown_block")==21,"unrecognized material");
+        var original=sample(-1,-1,0xff997755);
+        var neighbor=sample(-2,-1,0xff339955);
+        var target=original.tile().path(root);
+        // A pre-0.3 PNG has no lyMD chunk. Its uncovered pixels must survive an upgrade.
+        Files.createDirectories(target.getParent());
+        var legacy=new java.awt.image.BufferedImage(256,256,java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        legacy.setRGB(8,32,0xff881166);
+        ImageIO.write(legacy,"png",target.toFile());
+        check(new SurfaceTile(target).data[32*256+8]==0,"legacy fallback");
+        Arrays.fill(original.heights(),(short)-49);
+        Arrays.fill(original.materials(),(byte)2);
+        Arrays.fill(neighbor.heights(),(short)319);
+        Arrays.fill(neighbor.materials(),(byte)6);
+        try(var store=new TileStore(root)) {store.offer(original);store.offer(neighbor);}
+        int end=65535, n=SurfaceTile.N;
+        var first=new SurfaceTile(target);
+        check(first.image.getRGB(8,32)==0xff881166,"preserve legacy pixels");
+        check(first.data[end]==2 && first.data[end+n]==-49 && first.data[end+2*n]==-1,"negative height");
+        check(first.data[end-16]==6 && first.data[end-16+n]==63 && first.data[end-16+2*n]==1,"high surface");
+        check(Files.size(target)<8192,"compress sparse data");
+        check(ImageIO.read(target.toFile()).getRGB(255,255)==TileStore.shade(original,255),"ordinary PNG reader");
+        // A change can be invisible at overview resolution.
+        original.materials()[255]=8;
+        var second=new TileStore(root);
+        try(second){second.offer(original);}
+        check(second.writes.get()==1 && new SurfaceTile(target).data[end]==8,"material-only update");
+        Arrays.fill(original.heights(),(short)77);
+        var third=new TileStore(root);
+        try(third){third.offer(original);}
+        var saved=new SurfaceTile(target);
+        check(third.writes.get()==1 && saved.data[end+n]==77 && saved.data[end-16]==6,"height-only update");
+        var last=new TileStore(root);
+        try(last){last.offer(original);}
+        check(last.writes.get()==0,"no rewrite on identical detail");
+        byte[] bytes=Files.readAllBytes(target);
+        bytes[48]^=1;
+        Files.write(target,bytes);
+        try { new SurfaceTile(target); throw new AssertionError("accepted damaged surface"); }
+        catch(IOException expected){assertions++;}
+    }
+
     static MapHttp.State state(String title) {
         return new MapHttp.State(title,"live",List.of(new MapHttp.Player("Tester","overworld",-23,72,18,null,18.5f,20f,15,"Iron Sword")),
                 List.of(new Settings.Marker("World spawn","overworld",0,0,true)),new TileStore.Changes(0,List.of()),
@@ -90,6 +138,7 @@ public final class MapTest {
         try {
             config(root);
             cache(root);
+            surfaces(root.resolve("detail"));
             check(RadiusRender.intersects(0,0,16,1,0),"tangent chunk");
             check(!RadiusRender.intersects(0,0,16,1,1),"outside circle");
             check(RadiusRender.intersects(-1,-1,1,0,-1),"negative edge");
@@ -103,7 +152,7 @@ public final class MapTest {
             try (var server=new MapHttp("127.0.0.1",0,root,state("Campfire"),fallback);
                  var client=HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).connectTimeout(Duration.ofSeconds(4)).build()) {
                 String base="http://127.0.0.1:"+server.port();
-                for(String path:List.of("/","/style.css","/logo.svg","/logo","/favicon","/app.js","/api/state","/tiles/overworld/-1/-1.png")) {
+                for(String path:List.of("/","/style.css","/logo.svg","/logo","/favicon","/app.js","/detail.js","/api/state","/tiles/overworld/-1/-1.png")) {
                     var res=client.send(HttpRequest.newBuilder(URI.create(base+path)).build(),HttpResponse.BodyHandlers.ofByteArray());
                     check(res.statusCode()==200 && res.body().length>0,path);
                     if(path.endsWith(".png")) check(ImageIO.read(new ByteArrayInputStream(res.body())).getWidth()==256,"PNG format");

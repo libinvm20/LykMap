@@ -11,6 +11,7 @@ def read(name):
 img = 'data:image/svg+xml;base64,' + b64encode((web / 'logo.svg').read_bytes()).decode()
 page = read('index.html').replace('"/logo"', '"'+img+'"').replace('"/favicon"', '"'+img+'"')
 page = page.replace('<link rel="stylesheet" href="/style.css">', '<style>' + read('style.css') + '</style>')
+page = page.replace('<script src="/detail.js"></script>', '<script>\n' + read('detail.js') + '\n</script>')
 preview = (project / 'tools/preview.js').read_text(encoding='utf-8')
 page = page.replace('<script src="/app.js"></script>', '<script>\n' + preview + '\n' + read('app.js') + '\n</script>')
 Path(sys.argv[1] if len(sys.argv)>1 else 'LykMap-preview.html').write_text(page,encoding='utf-8')

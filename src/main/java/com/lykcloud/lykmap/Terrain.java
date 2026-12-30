@@ -1,6 +1,9 @@
 package com.lykcloud.lykmap;
 
+import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.ChunkAccess;
@@ -9,15 +12,64 @@ import net.minecraft.world.level.material.MapColor;
 
 /** Live chunks stay on the server thread. The tile worker only sees detached saved sections. */
 final class Terrain {
+    // Resolve material only once per block type, for both live and detached chunks.
+    private static final ConcurrentHashMap<Block,Byte> MATERIALS = new ConcurrentHashMap<>();
+
+    // Stable wire IDs shared with web/detail.js. Zero is reserved for unsurveyed blocks.
+    static byte material(String name) {
+        if (name.endsWith("_leaves") || name.endsWith("_wart_block")) return 2;
+        if (name.endsWith("_log") || name.endsWith("_stem") || name.endsWith("_wood")) return 10;
+        if (name.endsWith("_planks") || name.endsWith("_fence") || name.endsWith("_fence_gate")
+                || name.endsWith("_trapdoor") || name.endsWith("_door")) return 6;
+        if (name.contains("cobblestone") || name.contains("cobbled_deepslate")) return 8;
+        if (name.contains("brick") || name.contains("deepslate_tile")) return 9;
+        if (name.contains("glass")) return 16;
+        if (name.endsWith("_slab") || name.endsWith("_stairs")) {
+            for (String wood : WOODS) if (name.startsWith(wood)) return 6;
+            return 7;
+        }
+        if (name.endsWith("_wool") || name.endsWith("_carpet")) return 17;
+        if (name.endsWith("_concrete") || name.contains("terracotta")) return 18;
+        if (name.equals("end_stone")) return 4;
+        if (name.contains("stone") || name.endsWith("_ore") || name.endsWith("deepslate")) return 7;
+        if (name.contains("copper")) return 19;
+        if (name.endsWith("_tulip") || name.endsWith("orchid") || name.endsWith("daisy")) return 20;
+        return switch (name) {
+            case "grass_block", "short_grass", "tall_grass", "fern", "large_fern", "moss_block",
+                    "vine", "bush", "sugar_cane", "azalea", "bamboo", "seagrass" -> 1;
+            case "water", "bubble_column", "kelp", "kelp_plant" -> 3;
+            case "sand", "red_sand" -> 4;
+            case "dirt_path", "gravel", "dirt", "coarse_dirt", "rooted_dirt", "podzol", "mud" -> 5;
+            case "barrel", "bookshelf", "chest", "trapped_chest" -> 6;
+            case "granite", "diorite", "andesite", "tuff", "bedrock", "basalt", "obsidian" -> 7;
+            case "snow", "snow_block", "powder_snow" -> 11;
+            case "lava", "magma_block" -> 12;
+            case "wheat", "carrots", "potatoes", "beetroots", "nether_wart" -> 13;
+            case "farmland" -> 14;
+            case "netherrack", "crimson_nylium", "warped_nylium", "soul_soil", "soul_sand" -> 15;
+            case "ice", "packed_ice", "blue_ice", "frosted_ice" -> 16;
+            case "gold_block", "iron_block", "diamond_block", "emerald_block", "netherite_block" -> 19;
+            case "poppy", "dandelion", "cornflower", "allium", "azure_bluet", "lilac", "rose_bush",
+                    "peony", "sunflower", "pink_petals", "wildflowers", "lily_of_the_valley" -> 20;
+            default -> 21;
+        };
+    }
+
+    private static final String[] WOODS = {"oak_", "spruce_", "birch_", "jungle_", "acacia_",
+            "dark_oak_", "pale_oak_", "cherry_", "mangrove_", "bamboo_", "crimson_", "warped_", "poplar_"};
+
     static TileStore.Sample sample(ChunkAccess chunk, String dimension) {
         var cp = chunk.getPos();
         var pos = new BlockPos.MutableBlockPos();
         int[] colors = new int[256];
         short[] heights = new short[256];
+        byte[] materials = new byte[256];
         int min = chunk.getMinY();
         boolean nether = dimension.equals("nether");
         Biome last = null;
         Palette palette = null;
+        Block previous = null;
+        byte kind = 0;
         for (int i=0; i<256; i++) {
             int x = cp.getMinBlockX() + i%16;
             int z = cp.getMinBlockZ() + i/16;
@@ -49,7 +101,15 @@ final class Terrain {
                 }
                 // Species with fixed colors are independent of grass tint.
                 var block = state.getBlock();
-                if (block == Blocks.LAVA) rgb = 0xff6616;
+                if (block != previous) {
+                    previous = block;
+                    kind = MATERIALS.computeIfAbsent(block,b -> material(BuiltInRegistries.BLOCK.getKey(b).getPath()));
+                }
+                materials[i] = kind;
+                if (block == Blocks.DIRT_PATH) rgb = 0xb89a61;
+                else if (block == Blocks.FARMLAND) rgb = 0x795032;
+                else if (block == Blocks.WHEAT) rgb = 0xc8af46;
+                else if (block == Blocks.LAVA) rgb = 0xff6616;
                 else if (block == Blocks.SPRUCE_LEAVES) rgb = 0x619961;
                 else if (block == Blocks.BIRCH_LEAVES) rgb = 0x80a755;
                 else if (block == Blocks.CHERRY_LEAVES) rgb = 0xf4b5cd;
@@ -62,7 +122,7 @@ final class Terrain {
                 break;
             }
         }
-        return new TileStore.Sample(dimension, cp.x(), cp.z(), colors, heights);
+        return new TileStore.Sample(dimension, cp.x(), cp.z(), colors, heights, materials);
     }
 
     // Approximate vanilla climate tints without loading client textures on a dedicated server.

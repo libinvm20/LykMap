@@ -1,14 +1,11 @@
 package com.lykcloud.lykmap;
 
-import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
-import javax.imageio.ImageIO;
-import javax.imageio.stream.MemoryCacheImageOutputStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -20,14 +17,14 @@ final class TileStore implements AutoCloseable {
         String id() { return dimension + "/" + x + "/" + z; }
         Path path(Path root) { return root.resolve(dimension).resolve(x + "_" + z + ".png"); }
     }
-    record Sample(String dimension, int cx, int cz, int[] colors, short[] heights) {
+    record Sample(String dimension, int cx, int cz, int[] colors, short[] heights, byte[] materials) {
         Key tile() { return new Key(dimension, Math.floorDiv(cx,16), Math.floorDiv(cz,16)); }
     }
     record Changes(long revision, List<String> tiles) {}
 
     @FunctionalInterface private interface Work { void run() throws IOException; }
     private final ArrayBlockingQueue<Work> queue = new ArrayBlockingQueue<>(128);
-    private final LinkedHashMap<Key,BufferedImage> cache = new LinkedHashMap<>(32, 0.75f, true);
+    private final LinkedHashMap<Key,SurfaceTile> cache = new LinkedHashMap<>(32, 0.75f, true);
     private final Set<Key> dirty = new LinkedHashSet<>();
     private final Set<String> changed = new LinkedHashSet<>();
     private final Path root;
@@ -89,34 +86,20 @@ final class TileStore implements AutoCloseable {
 
     private void merge(Sample sample) throws IOException {
         Key key = sample.tile();
-        BufferedImage image = cache.get(key);
+        SurfaceTile image = cache.get(key);
         if (image == null) {
             if (cache.size() >= 32) {
                 Key eldest = cache.firstEntry().getKey();
                 if (dirty.contains(eldest)) save(eldest);
                 cache.remove(eldest);
             }
-            Path file = key.path(root);
-            if (Files.isRegularFile(file)) {
-                image = ImageIO.read(file.toFile());
-                if (image == null || image.getWidth() != SIZE || image.getHeight() != SIZE)
-                    throw new IOException("Invalid tile " + file);
-                if (image.getType() != BufferedImage.TYPE_INT_ARGB) {
-                    int[] pixels = image.getRGB(0,0,SIZE,SIZE,null,0,SIZE);
-                    image = new BufferedImage(SIZE,SIZE,BufferedImage.TYPE_INT_ARGB);
-                    image.setRGB(0,0,SIZE,SIZE,pixels,0,SIZE);
-                }
-            } else image = new BufferedImage(SIZE,SIZE,BufferedImage.TYPE_INT_ARGB);
+            image = new SurfaceTile(key.path(root));
             cache.put(key, image);
         }
         int ox = Math.floorMod(sample.cx(),16)*16, oz = Math.floorMod(sample.cz(),16)*16;
         for (int i=0; i<256; i++) {
             int x = ox + i%16, z = oz + i/16;
-            int color = shade(sample, i);
-            if (image.getRGB(x,z) != color) {
-                image.setRGB(x,z,color);
-                dirty.add(key);
-            }
+            if (image.set(x,z,shade(sample,i),sample.materials[i],sample.heights[i])) dirty.add(key);
         }
     }
 
@@ -144,10 +127,7 @@ final class TileStore implements AutoCloseable {
         Path file = key.path(root);
         Path temp = Files.createTempFile(file.getParent(), ".lykmap-", ".tmp");
         try {
-            try (var out = Files.newOutputStream(temp);
-                 var png = new MemoryCacheImageOutputStream(out)) {
-                if (!ImageIO.write(cache.get(key), "png", png)) throw new IOException("No PNG encoder");
-            }
+            cache.get(key).save(temp);
             try { Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
             catch (AtomicMoveNotSupportedException ex) {
                 Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);

@@ -15,6 +15,18 @@ Tested with **Minecraft Java Edition 26.4.1**, **Java 25**, **Fabric Loader 0.20
 
 Automatic updates sample loaded chunks. For areas explored before installation, try `/lykmap radiusrender overworld 0 0 200`. This reads saved terrain around X 0, Z 0 even when the area is unloaded. LykMap never generates terrain or forces chunks to load. Cached areas stay on disk.
 
+## Detailed terrain in 0.3.0
+
+Zoom in with the wheel, pinch or **+**. **Layers → Terrain detail** is on by default and remembers your choice in this browser. Zoom reaches 64 screen pixels per block. Close views use original 16×16 pixel patterns for materials including leaves, logs, planks, bricks, cobbles and water. The light comes from the northwest. Surface heights drive short shadows, and water shows ripples and lighter edges near land. Zooming out switches back to the compact overview.
+
+**Upgrading from 0.2.0** — Replace the old mod JAR while the server is stopped and start it again. Keep your world, map cache and existing configuration. Old tiles initially use color-based textures. Refresh them to get the actual surface material and elevation.
+
+- Use `/lykmap render` for loaded chunks.
+- Stand near your build and run `/lykmap radiusrender 200` for explored terrain within 200 blocks.
+- From the console use `lykmap radiusrender overworld 0 0 200`, replacing the two zeroes with the center X and Z. Check progress with `lykmap status`.
+
+This is a 2D view of the visible surface. It uses material groups with biome colors, so it approximates in-game textures. It does not require a client installation or download Minecraft assets. Buildings underneath leaves, indoor rooms and sub-block geometry cannot be resolved. Flat mode and old tiles remain usable if a proxy strips PNG metadata or a browser cannot decompress it. Configure the proxy to serve the original PNG files unchanged for full detail.
+
 ## View a remote server
 
 For a private check from a Windows computer, forward the web port over SSH. Replace the SSH port and login with your actual values. Keep the terminal open.
@@ -109,7 +121,9 @@ Place optional PNGs in `config/lykmap/`. Use square images up to 2,048 pixels pe
 
 Fabric chunk lifecycle events track which chunks are safe to read. One mixin listens to successful block changes and adds affected loaded chunks to a deduplicated queue. The server thread samples one color and elevation per column using chunk-local heightmaps, biome data and map colors. It checks a 1.5 ms scheduling budget between chunks. One expensive chunk can take longer. The Nether view skips the roof and samples the first surface below an opening from Y 120. Some enclosed columns can remain blank. Grass and foliage use biome palettes, biome overrides and grass modifiers. Several tree species have fixed leaf tints. Other biomes use a climate estimate. Water uses biome color and depth. Colors approximate the terrain without loading client textures or resource packs. Run `/lykmap render` or a radius scan to refresh previously cached colors.
 
-One worker consumes up to 128 queued snapshots. It shades pixels, keeps up to 32 decoded 256-by-256 tiles, batches writes and skips unchanged images. Each pixel represents one block. PNGs are published by file replacement. The HTTP server uses Java's built-in HTTP implementation and server-sent events. Browser clients request visible tiles and refresh changed tiles. No external map library is needed.
+One worker consumes up to 128 queued snapshots. It shades pixels, keeps up to 32 decoded 256-by-256 tiles, batches writes and skips unchanged images. Each overview pixel represents one block. A compressed private PNG chunk (`lyMD`, version 1) stores a material byte and two bytes of surface height per column in three planes. The 32-tile cache uses up to 6 MiB extra for those planes. On-disk size varies with terrain. PNGs are published by file replacement. The HTTP server uses Java's built-in HTTP implementation and server-sent events. Browser clients request visible tiles and refresh changed tiles. No external map library is needed.
+
+The browser builds 32×32-block patches on demand and caches up to 28 MiB of texture pixels. It uses smaller textures at intermediate zoom and reads neighboring tiles for edge lighting. Full-resolution textures never need to be stored by the server. The map still uses one tile request per visible PNG.
 
 The additional-memory goal of under 100 MB has not been benchmarked on a populated SMP. An isolated test JVM heap limit is not a measurement of the mod's footprint. For production testing monitor server tick time, process memory, disk space and the queue with a representative player load.
 
@@ -117,7 +131,7 @@ The additional-memory goal of under 100 MB has not been benchmarked on a populat
 
 Pull requests and pushes to `main` run the Java 25 build and tests. The workflow checks the packaged mod metadata and web resources, then saves the installable JAR and its SHA-256 checksum as workflow artifacts for 14 days.
 
-On `main`, a successful build publishes a GitHub Release tagged `v<mod_version>` for each new version in `gradle.properties`. For the next release, change `mod_version` to a new three-part version such as `0.2.1` and merge or push to `main`. Existing releases stay unchanged. You can retry from **Actions → Build and release LykMap → Run workflow** on `main`. Only the release job gets repository write access. It uses the built-in GitHub token.
+On `main`, a successful build publishes a GitHub Release tagged `v<mod_version>` for each new version in `gradle.properties`. For the next release, change `mod_version` to a new three-part version such as `0.3.1` and merge or push to `main`. Existing releases stay unchanged. You can retry from **Actions → Build and release LykMap → Run workflow** on `main`. Only the release job gets repository write access. It uses the built-in GitHub token.
 
 ## Build and test
 
@@ -127,6 +141,6 @@ Use a JDK 25 installation. The supplied wrapper downloads Gradle 9.8.0 and the b
 ./gradlew clean build
 ```
 
-On Windows, run `gradlew.bat clean build`. The JUnit suite covers configuration, player visibility settings, radius selection, biome palettes, branding, throttle hysteresis, texture validation, tile updates, cache persistence, HTTP routes and live events. Run `./gradlew test` for the suite alone. For a local development server, use `./gradlew runServer` and follow Minecraft's EULA prompt if you agree. The optional command `python tools/preview.py` assembles an offline preview from the same web files.
+On Windows, run `gradlew.bat clean build`. The JUnit suite covers configuration, player visibility settings, radius selection, biome palettes, material selection, old tile upgrades, surface metadata, branding, throttle hysteresis, texture validation, tile updates, cache persistence, HTTP routes and live events. Run `./gradlew test` for the suite alone. For a local development server, use `./gradlew runServer` and follow Minecraft's EULA prompt if you agree. The optional command `python tools/preview.py` assembles an offline preview from the same web files.
 
 Local tests used a temporary Fabric world for block edits, tile refresh, cache reuse, custom marker reload, radius rendering in all three dimensions, pause, resume and cancellation. Browser tests checked the border layer, weather changes, clipboard controls and shared views. A temporary Minecraft test player verified the health, armor and item fields and their visibility settings. An authenticated player session and a production tunnel were not tested.

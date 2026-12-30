@@ -26,6 +26,7 @@
   let state = {markers:[], players:[]}, world = 'overworld', tab = 'players';
   let w,h,dpr,minZoom,cx=0,cz=0,zoom=2,anim,following,revision,online=false,ready=false;
   let pointer,frame,rowsKey='',emptySince=0,lastEmptyCheck;
+  const maxZoom=64;
   const tileSize = 256, tiles = new Map(), pins = new Map(), views = new Map();
   const pointers = new Map();
   let loading=0, visible=new Set(), todo=[];
@@ -66,6 +67,8 @@
             try { image=new Image(); image.src=url; await image.decode(); }
             finally { URL.revokeObjectURL(url); }
           }
+          // An unreadable optional chunk must never hide the overview.
+          await LykDetail.attach(image,blob).catch(()=>{});
         } else if(response.status!==204) throw Error(response.status);
       }
       if (tiles.get(key)===entry) { entry.img?.close?.(); entry.img=image; entry.done=true; }
@@ -108,6 +111,9 @@
     if (tiles.size>192) {
       const spare=[...tiles].filter(([k])=>!visible.has(k)).sort((a,b)=>a[1].last-b[1].last);
       for(const [k] of spare) { if(tiles.size<=192) break; forget(k); }
+    }
+    if ($('detail').checked && zoom>=3 && any) {
+      LykDetail.draw(ctx,tiles,world,cx,cz,zoom,w,h,dpr,schedule);
     }
     ctx.setTransform(dpr,0,0,dpr,0,0);
     if ($('grid').checked) {
@@ -165,12 +171,12 @@
     const blocks=[1,2,5,10,20,25,50,100,200,500].filter(n=>n*zoom<=120).pop()||1;
     $('scale').firstElementChild.textContent=blocks+(blocks===1?' block':' blocks');
     $('scale').lastElementChild.style.width=blocks*zoom+'px';
-    $('out').disabled=zoom<=minZoom+.001; $('in').disabled=zoom>=15.999;
+    $('out').disabled=zoom<=minZoom+.001; $('in').disabled=zoom>=maxZoom-.001;
   }
   function fly(x,z,s=zoom,duration=280,anchor=null) {
     if (!anchor && Math.hypot(cx-x,cz-z)*zoom>Math.max(w,h)*2) {cx=x;cz=z;}
     anim={at:performance.now(),duration:matchMedia('(prefers-reduced-motion: reduce)').matches?1:duration,
-      fromX:cx,fromZ:cz,startZoom:zoom,x,z,toZoom:clamp(s,minZoom,16),anchor};
+      fromX:cx,fromZ:cz,startZoom:zoom,x,z,toZoom:clamp(s,minZoom,maxZoom),anchor};
     schedule();
   }
   function zoomAt(factor, x=w/2, z=h/2) {
@@ -197,7 +203,7 @@
     const [x,z,s]=['x','z','zoom'].map(k=>Number(query.get(k)));
     if(![x,z,s].every(Number.isFinite)||Math.abs(x)>30000000||Math.abs(z)>30000000||s<=0) return false;
     follow(null);changeWorld(next);
-    anim=pointer=null;cx=x;cz=z;zoom=clamp(s,minZoom,16);
+    anim=pointer=null;cx=x;cz=z;zoom=clamp(s,minZoom,maxZoom);
     schedule();return true;
   }
   window.addEventListener('hashchange',()=>{if(ready)openLocation();});
@@ -372,7 +378,7 @@
     if(!ready) {
       const home=spawn() || data.players[0];
       if(home){world=home.dimension;cx=home.x;cz=home.z;}
-      if(demo)zoom=mobile.matches?2:2.5;
+      if(demo){cx=-40;cz=59;zoom=mobile.matches?10:13;}
       else zoom=mobile.matches?3:4;
       if(!openLocation())changeWorld(world);
       ready=true;
@@ -414,6 +420,12 @@
   $('filter').oninput=rows;
   $('playersTab').onclick=()=>select('players');$('markersTab').onclick=()=>select('markers');
   $('showPlayers').onchange=$('showMarkers').onchange=syncPins;$('grid').onchange=$('border').onchange=schedule;
+  try { $('detail').checked=localStorage.getItem('lykmap-detail')!=='off'; } catch {}
+  $('detail').onchange=()=>{
+    if(!$('detail').checked)LykDetail.clear();
+    try {localStorage.setItem('lykmap-detail',$('detail').checked?'on':'off');} catch {}
+    schedule();
+  };
   $('in').onclick=()=>zoomAt(2);$('out').onclick=()=>zoomAt(.5);
   $('spawn').onclick=()=>locate(spawn());
   $('unfollow').onclick=()=>follow(null);
@@ -436,7 +448,7 @@
     const [x,y,dist]=gesture(), [a,b]=fromScreen(x,y);
     pointers.set(e.pointerId,[e.clientX,e.clientY]);
     const [xx,yy,d]=gesture();
-    zoom=clamp(zoom*d/dist,minZoom,16);cx=a-(xx-w/2)/zoom;cz=b-(yy-h/2)/zoom;
+    zoom=clamp(zoom*d/dist,minZoom,maxZoom);cx=a-(xx-w/2)/zoom;cz=b-(yy-h/2)/zoom;
     schedule();
   };
   canvas.onpointerleave=()=>{pointer=null;setCoords();};
