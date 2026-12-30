@@ -178,7 +178,7 @@ public final class MapTest {
     static MapHttp.State state(String title) {
         return new MapHttp.State(title,"live",List.of(new MapHttp.Player("Tester","overworld",-23,72,18,null,18.5f,20f,15,"Iron Sword")),
                 List.of(new Settings.Marker("World spawn","overworld",0,0,true)),new TileStore.Changes(0,List.of()),
-                6000L,"rain",Map.of("overworld",new MapHttp.Border(-50,-50,50,50)),"",0);
+                6000L,"rain",Map.of("overworld",new MapHttp.Border(-50,-50,50,50)),"",0,new TileStore.Rendering("off",1,false,""));
     }
 
     @org.junit.jupiter.api.Test
@@ -188,20 +188,8 @@ public final class MapTest {
             config(root);
             try {DefaultPack.verified(new ByteArrayInputStream(new byte[5_805_588]));throw new AssertionError("accepted untrusted ZIP");}
             catch(IOException expected){assertions++;}
-            var mockZip=new ByteArrayOutputStream();
-            try(var zip=new java.util.zip.ZipOutputStream(mockZip)){
-                for(String entry:List.of("assets/minecraft/textures/block/stone.png","assets/minecraft/sounds/random.ogg",
-                        "assets/minecraft/blockstates/stone.json","private.txt","assets/minecraft/models/block/stone.json")){
-                    zip.putNextEntry(new java.util.zip.ZipEntry(entry));
-                    zip.write(42);zip.closeEntry();
-                }
-            }
-            var members=new ArrayList<String>();
-            try(var in=new java.util.zip.ZipInputStream(new ByteArrayInputStream(DefaultPack.blocks(mockZip.toByteArray())))){
-                for(java.util.zip.ZipEntry e;(e=in.getNextEntry())!=null;)members.add(e.getName());
-            }
-            check(members.equals(List.of("assets/minecraft/textures/block/stone.png",
-                    "assets/minecraft/blockstates/stone.json","assets/minecraft/models/block/stone.json")),"only block resources served");
+            try {new BlockTextures(new byte[24]);throw new AssertionError("accepted invalid texture data");}
+            catch(IOException expected){assertions++;}
             cache(root);
             surfaces(root.resolve("detail"));
             check(RadiusRender.intersects(0,0,16,1,0),"tangent chunk");
@@ -217,20 +205,20 @@ public final class MapTest {
             try (var server=new MapHttp("127.0.0.1",0,root,state("Campfire"),fallback);
                  var client=HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).connectTimeout(Duration.ofSeconds(4)).build()) {
                 String base="http://127.0.0.1:"+server.port();
-                for(String path:List.of("/","/style.css","/logo.svg","/logo","/favicon","/app.js","/pack.js","/detail.js","/api/state","/tiles/overworld/-1/-1.png")) {
+                for(String path:List.of("/","/style.css","/logo.svg","/logo","/favicon","/app.js","/api/state","/tiles/overworld/-1/-1.png")) {
                     var res=client.send(HttpRequest.newBuilder(URI.create(base+path)).build(),HttpResponse.BodyHandlers.ofByteArray());
                     check(res.statusCode()==200 && res.body().length>0,path);
                     if(path.endsWith(".png")) check(ImageIO.read(new ByteArrayInputStream(res.body())).getWidth()==256,"PNG format");
                 }
-                var binary=client.send(HttpRequest.newBuilder(URI.create(base+"/tiles/overworld/-1/-1.tile?focus=255")).build(),
+                for(String path:List.of("/pack.js","/detail.js","/textures/26.4.1.zip","/tiles/overworld/-1/-1.tile?focus=255",
+                        "/tiles/overworld/3/0/0.png")){
+                    var response=client.send(HttpRequest.newBuilder(URI.create(base+path)).build(),HttpResponse.BodyHandlers.discarding());
+                    check(response.statusCode()==404,path);
+                }
+                var overview=client.send(HttpRequest.newBuilder(URI.create(base+"/tiles/overworld/-1/-1.png")).build(),
                         HttpResponse.BodyHandlers.ofByteArray());
-                check(binary.headers().firstValue("Content-Type").orElse("").equals("application/octet-stream")
-                        && binary.headers().firstValue("Cache-Control").orElse("").contains("no-transform")
-                        && Arrays.equals(binary.body(),Files.readAllBytes(sample(-1,-1,0).tile().path(root))),
-                        "binary transport preserves PNG bytes");
-                var disabled=client.send(HttpRequest.newBuilder(URI.create(base+DefaultPack.ROUTE)).build(),
-                        HttpResponse.BodyHandlers.discarding());
-                check(disabled.statusCode()==204,"disabled pack is unavailable");
+                String payload=new String(overview.body(),StandardCharsets.ISO_8859_1);
+                check(!payload.contains("lyBS") && !payload.contains("lyMD"),"no block or elevation metadata in web PNG");
                 var json=client.send(HttpRequest.newBuilder(URI.create(base+"/api/state")).build(),HttpResponse.BodyHandlers.ofString()).body();
                 for (var field:List.of("\"health\":18.5","\"armor\":15","\"heldItem\":\"Iron Sword\"",
                         "\"dayTime\":6000","\"weather\":\"rain\"","\"minX\":-50"))

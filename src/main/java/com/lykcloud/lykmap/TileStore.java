@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
@@ -56,8 +57,81 @@ final class TileStore implements AutoCloseable {
 
     TileStore(Path root) throws IOException {
         this.root = root;
+        details = new DetailCache(root.resolveSibling("rendered"));
         for (String world : Settings.WORLDS) Files.createDirectories(root.resolve(world));
         worker = Thread.ofPlatform().daemon().name("LykMap-tiles").start(this::run);
+    }
+
+    record Rendering(String status,int max,boolean levels,String version) {}
+    private record Style(DefaultPack pack,Settings.Render options) {}
+    private volatile Style style;
+    private volatile boolean hold;
+    private final DetailCache details;
+    private final Map<DetailRenderer.Key,CompletableFuture<byte[]>> requests = new HashMap<>();
+    final AtomicLong renders = new AtomicLong(), hits = new AtomicLong();
+
+    void configure(DefaultPack pack,Settings.Render options) {
+        style=new Style(pack,options);
+        queue.offer(()->details.limit(options.maxTileCacheMB()*1024L*1024L));
+    }
+    void hold(boolean value) { hold=value; }
+    long detailBytes() { return details.bytes(); }
+    Rendering rendering() {
+        Style current=style;
+        if(current==null || current.pack==null) return new Rendering("off",1,false,"");
+        var textures=current.pack.textures();
+        var config=current.options;
+        return new Rendering(current.pack.status(),textures==null?1:config.pixelsPerBlock(),config.generateZoomLevels(),
+                textures==null?"":textures.version.substring(0,16)+"-"+config.hashCode());
+    }
+
+    // A null result asks the viewer to retry. An empty PNG result denotes unmapped terrain.
+    // Share a single future across viewers and reserve most of the queue for live updates.
+    synchronized CompletableFuture<byte[]> detail(DetailRenderer.Key key) {
+        var current=style;
+        if (!running || current==null || current.pack==null || key.q()>current.options.pixelsPerBlock()
+                || (!current.options.generateZoomLevels() && key.q()!=current.options.pixelsPerBlock()))
+            return CompletableFuture.completedFuture(new byte[0]);
+        var pack=current.pack.textures();
+        if(pack==null) return CompletableFuture.completedFuture(null);
+        var existing=requests.get(key);
+        // A completed future may still be waiting for its finally block. A new
+        // chunk sample can already be queued in front of this request.
+        if(existing!=null && !existing.isDone())return existing;
+        var promise=new CompletableFuture<byte[]>();
+        if(requests.size()>=12 || queue.remainingCapacity()<48) return CompletableFuture.completedFuture(null);
+        requests.put(key,promise);
+        if(!queue.offer(()->{
+            try {
+                byte[] result=style==current && running ? render(key,pack,current.options) : null;
+                promise.complete(style==current?result:null);
+            } catch(Exception e) {
+                promise.completeExceptionally(e);
+                warn(e);
+            } finally {
+                synchronized(this){requests.remove(key,promise);}
+            }
+        })) {
+            requests.remove(key);
+            promise.complete(null);
+        }
+        return promise;
+    }
+
+    private byte[] render(DetailRenderer.Key key,BlockTextures pack,Settings.Render options) throws IOException {
+        var job=new DetailRenderer(key,k->surface(k,false),pack,options);
+        if(job.empty)return new byte[0];
+        boolean canCache=true;
+        try {
+            details.limit(options.maxTileCacheMB()*1024L*1024L);
+            var png=details.read(job.filename);
+            if(png!=null) {hits.incrementAndGet();return png;}
+        } catch(IOException ex) {canCache=false;warn(ex);}
+        if(hold)return null;
+        byte[] result=job.png();
+        renders.incrementAndGet();
+        if(canCache)try { details.write(job.filename,result); } catch(IOException ex) {warn(ex);}
+        return result;
     }
 
     boolean hasCapacity() { return running && queue.remainingCapacity() > 0; }
@@ -104,10 +178,10 @@ final class TileStore implements AutoCloseable {
         }
     }
 
-    private void merge(Sample sample) throws IOException {
-        Key key = sample.tile();
+    private SurfaceTile surface(Key key,boolean create) throws IOException {
         SurfaceTile image = cache.get(key);
         if (image == null) {
+            if (!create && !Files.isRegularFile(key.path(root),LinkOption.NOFOLLOW_LINKS)) return null;
             if (cache.size() >= 32) {
                 Key eldest = cache.firstEntry().getKey();
                 if (dirty.contains(eldest)) save(eldest);
@@ -116,6 +190,12 @@ final class TileStore implements AutoCloseable {
             image = new SurfaceTile(key.path(root));
             cache.put(key, image);
         }
+        return image;
+    }
+
+    private void merge(Sample sample) throws IOException {
+        Key key = sample.tile();
+        SurfaceTile image = surface(key,true);
         int ox = Math.floorMod(sample.cx(),16)*16, oz = Math.floorMod(sample.cz(),16)*16;
         for (int i=0; i<256; i++) {
             int x = ox + i%16, z = oz + i/16;

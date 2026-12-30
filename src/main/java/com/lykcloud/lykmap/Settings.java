@@ -12,8 +12,25 @@ import java.util.Set;
 
 record Settings(String bind, int port, String publicUrl, String title, boolean autoStart, boolean autoResourcePack, boolean upgradeTiles,
                 boolean players, boolean skins, boolean health, boolean armor, boolean heldItem,
-                int chunksPerTick, int pauseMillis,
+                int chunksPerTick, int pauseMillis, Render render,
                 List<Marker> markers) {
+    record Render(String texturePack, int pixelsPerBlock, boolean generateZoomLevels, int maxTileCacheMB,
+                  boolean biomeTint, boolean terrainShading, boolean ambientOcclusion, boolean transparentWater) {
+        static Render read(Properties p) {
+            String mode = p.getProperty("renderMode","server").trim();
+            if (!Set.of("server","overview").contains(mode))
+                throw new IllegalArgumentException("renderMode must be server or overview");
+            String pack = p.getProperty("texturePack","default").trim();
+            if (!pack.equals("default") && !pack.matches("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,119}\\.zip"))
+                throw new IllegalArgumentException("texturePack must be default or a ZIP filename in config/lykmap");
+            int q = number(p,"pixelsPerBlock",16,1,16);
+            if (Integer.bitCount(q)!=1) throw new IllegalArgumentException("pixelsPerBlock must be 1, 2, 4, 8 or 16");
+            return new Render(pack,mode.equals("overview") ? 1 : q,bool(p,"generateZoomLevels"),
+                    number(p,"maxTileCacheMB",2048,0,65536),bool(p,"biomeTint"),bool(p,"terrainShading"),
+                    bool(p,"ambientOcclusion"),bool(p,"transparentWater"));
+        }
+    }
+
     record Marker(String name, String dimension, int x, int z, boolean spawn) {}
     static final Set<String> WORLDS = Set.of("overworld", "nether", "end");
     static final String DEFAULTS = """
@@ -24,7 +41,19 @@ record Settings(String bind, int port, String publicUrl, String title, boolean a
             publicUrl=
             title=Campfire SMP
             autoStart=true
-            # Fetch and verify the default 26.4.1 block resources for browsers
+            # Finished PNGs only. Use renderMode=overview for the lightweight base layer alone.
+            renderMode=server
+            # default or a local ZIP filename inside config/lykmap/
+            texturePack=default
+            pixelsPerBlock=16
+            generateZoomLevels=true
+            # Derived textures only. Zero disables persistent detail caching.
+            maxTileCacheMB=2048
+            biomeTint=true
+            terrainShading=true
+            ambientOcclusion=true
+            transparentWater=true
+            # Download the verified default pack if absent. No pack files are served to visitors.
             autoResourcePack=true
             # Refresh mapped chunks with missing block IDs when viewed at close zoom
             upgradeTiles=true
@@ -70,7 +99,7 @@ record Settings(String bind, int port, String publicUrl, String title, boolean a
                 bool(p, "showPlayers"), bool(p, "showSkins"),
                 bool(p, "showHealth"), bool(p, "showArmor"), bool(p, "showHeldItem"),
                 number(p,"chunksPerTick",2,1,8), number(p,"pauseAboveMspt",45,10,50),
-                List.copyOf(markers));
+                Render.read(p), List.copyOf(markers));
     }
 
     // Do not broadcast credentials or other parameters from a proxy URL to viewers.

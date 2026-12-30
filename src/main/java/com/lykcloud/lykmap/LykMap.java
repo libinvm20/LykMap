@@ -163,11 +163,12 @@ public final class LykMap implements ModInitializer {
         DefaultPack pack;
 
         void configureTextures() {
-            if (!settings.autoResourcePack()) pack = null;
-            else if (pack == null || pack.status().equals("unavailable"))
-                pack = new DefaultPack(config.resolveSibling("lykmap"));
+            var options=settings.render();
+            boolean enabled=options.pixelsPerBlock()>1 && (settings.autoResourcePack() || !options.texturePack().equals("default"));
+            pack=enabled?new DefaultPack(config.resolveSibling("lykmap"),options.texturePack(),settings.autoResourcePack()):null;
             if (!settings.upgradeTiles()) upgrade = null;
-            http.configure(pack,settings.upgradeTiles() ? tiles : null);
+            tiles.configure(pack,options);
+            http.configure(tiles,settings.upgradeTiles());
         }
 
         void tickScans() {
@@ -236,6 +237,7 @@ public final class LykMap implements ModInitializer {
             try { http = new MapHttp(s.bind(),s.port(),cache,snapshot(),images); }
             catch (IOException | RuntimeException ex) { tiles.close(); tiles = null; throw ex; }
             configureTextures();
+            http.publish(snapshot());
             pending.addAll(loaded.keySet());
             LOG.info("LykMap listening at {}:{} ({} loaded chunks)",s.bind(),s.port(),loaded.size());
         }
@@ -245,6 +247,7 @@ public final class LykMap implements ModInitializer {
             http = null;
             if (tiles != null) tiles.close();
             tiles = null;
+            pack = null;
             radius = upgrade = null;
             pending.clear();
             skins.clear();
@@ -257,7 +260,7 @@ public final class LykMap implements ModInitializer {
                 // Bind first. If binding fails, the existing map stays reachable.
                 MapHttp replacement = new MapHttp(candidate.bind(),candidate.port(),cache,
                         new MapHttp.State(candidate.title(),"starting",List.of(),List.of(),new TileStore.Changes(0,List.of()),
-                                0,"clear",Map.of(),candidate.shareUrl(),images.revision()),images);
+                                0,"clear",Map.of(),candidate.shareUrl(),images.revision(),tiles.rendering()),images);
                 http.close();
                 http = replacement;
             }
@@ -280,13 +283,15 @@ public final class LykMap implements ModInitializer {
                     (tiles == null ? "" : " | queued " + pending.size() + " | worker queue " + tiles.backlog()
                     + " | sampled " + sampled + " | PNG writes " + tiles.writes + " | I/O errors " + tiles.errors)
                     + " | textures " + (pack == null ? "off" : pack.status())
+                    + (tiles == null ? "" : " | detail renders " + tiles.renders + " | cache hits " + tiles.hits
+                    + " | cache KiB " + tiles.detailBytes()/1024)
                     + (upgrade == null ? "" : " | " + upgrade.describe())
                     + (radius == null ? "" : " | " + radius.describe());
             if (http == null) throw new IllegalStateException("Stopped. Use /lykmap start");
             return switch (op) {
                 case "stop" -> { stop(); yield "Stopped"; }
-                case "pause" -> { paused = true; yield "Terrain paused. Player updates continue"; }
-                case "resume" -> { paused = false; yield "Automatic rendering enabled"; }
+                case "pause" -> { paused = true; tiles.hold(true); yield "Terrain paused. Player updates continue"; }
+                case "resume" -> { paused = false; tiles.hold(throttled); yield "Automatic rendering enabled"; }
                 case "reload" -> { reload(); yield "Configuration reloaded"; }
                 case "cancelrender" -> {
                     if (radius == null || radius.finished()) throw new IllegalStateException("No active radius render");
@@ -306,6 +311,7 @@ public final class LykMap implements ModInitializer {
             long now = System.nanoTime();
             long average = server.getAverageTickTimeNanos();
             throttled = shouldThrottle(throttled, average, settings.pauseMillis());
+            tiles.hold(paused || throttled);
             if (now >= nextUpdate) {
                 nextUpdate = now + 975_000_000L;
                 http.publish(snapshot());
@@ -369,7 +375,7 @@ public final class LykMap implements ModInitializer {
             var overworld = server.overworld();
             String weather = overworld.isThundering() ? "thunder" : overworld.isRaining() ? "rain" : "clear";
             return new MapHttp.State(settings.title(),status(),players,markers,tiles.changes(),
-                    Math.floorMod(overworld.getOverworldClockTime(),24000L),weather,borders,settings.shareUrl(),branding);
+                    Math.floorMod(overworld.getOverworldClockTime(),24000L),weather,borders,settings.shareUrl(),branding,tiles.rendering());
         }
     }
 

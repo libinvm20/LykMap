@@ -37,7 +37,7 @@ final class Terrain {
         return new Appearance(material(id.getPath()),name.length() <= 128 ? name : null);
     }
 
-    // Stable wire IDs shared with web/detail.js. Zero is reserved for unsurveyed blocks.
+    // Stable material IDs shared with the saved surfaces and BlockTextures. Zero is reserved for unsurveyed blocks.
     static byte material(String name) {
         if (name.endsWith("_leaves") || name.endsWith("_wart_block")) return 2;
         if (name.endsWith("_log") || name.endsWith("_stem") || name.endsWith("_wood")) return 10;

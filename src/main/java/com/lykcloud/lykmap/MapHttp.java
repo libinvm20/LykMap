@@ -18,7 +18,7 @@ final class MapHttp implements AutoCloseable {
     record Border(double minX, double minZ, double maxX, double maxZ) {}
     record State(String title, String status, List<Player> players, List<Settings.Marker> markers,
                  TileStore.Changes changes, long dayTime, String weather, Map<String,Border> borders,
-                 String publicUrl, int branding) {}
+                 String publicUrl, int branding, TileStore.Rendering rendering) {}
     private record Asset(String type, byte[] bytes) {}
 
     record Branding(Asset logo, Asset favicon) {
@@ -53,7 +53,8 @@ final class MapHttp implements AutoCloseable {
     }
 
     private static final Gson JSON = new Gson();
-    private static final Pattern TILE = Pattern.compile("/tiles/(overworld|nether|end)/(-?\\d{1,6})/(-?\\d{1,6})\\.(png|tile)");
+    private static final Pattern TILE = Pattern.compile("/tiles/(overworld|nether|end)/(-?\\d{1,6})/(-?\\d{1,6})\\.png");
+    private static final Pattern DETAIL = Pattern.compile("/tiles/(overworld|nether|end)/(2|4|8|16)/(-?\\d{1,7})/(-?\\d{1,7})\\.png");
     private final Path root;
     private final HttpServer http;
     private final Map<String,Asset> assets = new HashMap<>();
@@ -61,31 +62,45 @@ final class MapHttp implements AutoCloseable {
     private final Semaphore streams = new Semaphore(32);
     private final Semaphore requests = new Semaphore(48);
     private volatile Branding branding;
-    private volatile DefaultPack pack;
-    private volatile TileStore upgrades;
+    private volatile TileStore tiles;
+    private volatile boolean upgrade;
 
-    void configure(DefaultPack textures, TileStore store) {
-        pack = textures;
-        upgrades = store;
+    void configure(TileStore store, boolean upgrade) {
+        this.tiles=store;
+        this.upgrade=upgrade;
     }
 
-    private void textures(HttpExchange exchange) throws IOException {
-        var current = pack;
-        if (current == null) { exchange.sendResponseHeaders(204,-1); return; }
-        var bytes = current.data();
-        if (bytes == null) {
-            exchange.sendResponseHeaders(current.status().equals("unavailable") ? 503 : 202,-1);
-            return;
-        }
-        String tag = "W/\"blocks-v1-" + DefaultPack.HASH + "\"";
+    private void detail(HttpExchange exchange, DetailRenderer.Key key) throws IOException {
+        var store=tiles;
+        if(store==null) { exchange.sendResponseHeaders(204,-1);return; }
+        var file=key.parent().path(root);
+        if(!Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)) {exchange.sendResponseHeaders(204,-1);return;}
+        if(upgrade)store.inspect(key.parent(),key.focus());
+        byte[] png;
+        try { png=store.detail(key).get(5,TimeUnit.SECONDS); }
+        catch(TimeoutException e){png=null;}
+        catch(InterruptedException e){Thread.currentThread().interrupt();return;}
+        catch(ExecutionException e){exchange.sendResponseHeaders(500,-1);return;}
+        if(png==null) {
+            exchange.getResponseHeaders().set("Retry-After","1");
+            exchange.sendResponseHeaders(202,-1);
+        } else if(png.length==0) exchange.sendResponseHeaders(204,-1);
+        else image(exchange,png);
+    }
+
+    private static void image(HttpExchange exchange,byte[] png) throws IOException {
+        String tag;
+        try {
+            tag="\""+HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(png))+"\"";
+        } catch(java.security.NoSuchAlgorithmException e) {throw new AssertionError(e);}
         exchange.getResponseHeaders().set("Cache-Control","private, no-cache, no-transform");
         exchange.getResponseHeaders().set("ETag",tag);
-        if (tag.equals(exchange.getRequestHeaders().getFirst("If-None-Match"))) {
-            exchange.sendResponseHeaders(304,-1);
-            return;
+        if(tag.equals(exchange.getRequestHeaders().getFirst("If-None-Match"))) {
+            exchange.sendResponseHeaders(304,-1);return;
         }
-        send(exchange,"application/zip",bytes);
+        send(exchange,"image/png",png);
     }
+
     private volatile byte[] latest;
     private volatile boolean open = true;
 
@@ -93,8 +108,6 @@ final class MapHttp implements AutoCloseable {
         this.root = root;
         branding = images;
         asset("/", "index.html", "text/html; charset=utf-8");
-        asset("/pack.js", "pack.js", "text/javascript; charset=utf-8");
-        asset("/detail.js", "detail.js", "text/javascript; charset=utf-8");
         asset("/app.js", "app.js", "text/javascript; charset=utf-8");
         asset("/style.css", "style.css", "text/css; charset=utf-8");
         asset("/logo.svg", "logo.svg", "image/svg+xml");
@@ -139,7 +152,12 @@ final class MapHttp implements AutoCloseable {
             }
             if (!requests.tryAcquire()) { exchange.sendResponseHeaders(503,-1); return; }
             try {
-                if (route.equals(DefaultPack.ROUTE)) { textures(exchange); return; }
+                var high=DETAIL.matcher(route);
+                if(high.matches()) {
+                    detail(exchange,new DetailRenderer.Key(high.group(1),Integer.parseInt(high.group(2)),
+                            Integer.parseInt(high.group(3)),Integer.parseInt(high.group(4))));
+                    return;
+                }
                 if (route.equals("/api/state")) { send(exchange,"application/json",latest); return; }
                 Asset a = assets.get(route);
                 if (route.equals("/logo") || route.equals("/favicon")) {
@@ -156,17 +174,7 @@ final class MapHttp implements AutoCloseable {
                     return;
                 }
                 if (Files.size(file) > 1_048_576L) { exchange.sendResponseHeaders(500,-1); return; }
-                boolean detail = "tile".equals(m.group(4));
-                var bytes = Files.readAllBytes(file);
-                var store = upgrades;
-                var query = exchange.getRequestURI().getRawQuery();
-                if (detail && store != null && query != null && query.matches("focus=[0-9]{1,3}")) {
-                    int focus = Integer.parseInt(query.substring(6));
-                    if (focus < 256) store.inspect(key,focus);
-                }
-                // Image optimizers can strip private PNG chunks. Use binary transport for the web map.
-                headers.set("Cache-Control","no-store, no-transform");
-                send(exchange,detail ? "application/octet-stream" : "image/png",bytes);
+                image(exchange,SurfaceTile.overview(Files.readAllBytes(file)));
             } finally { requests.release(); }
         }
     }

@@ -40,11 +40,6 @@ window.lykPreview=(()=>{
     canvas.width=canvas.height=256;
     const g=canvas.getContext('2d'),image=g.createImageData(256,256);
     const data=image.data, heights=new Int16Array(65536);
-    canvas.blockPalette=['grass_block,snowy=false','oak_leaves','water',world==='end'?'end_stone':'sand',
-      'dirt_path','oak_planks','stone','cobblestone','bricks','oak_log,axis=y','snow_block','lava',
-      'wheat,age=7','farmland,moisture=7','netherrack','ice','white_wool','terracotta','iron_block','poppy']
-        .map(name=>'minecraft:'+name);
-    const info=canvas.surface=new Uint8Array(3*65536);
     let i=0;
     for(let y=y0;y<y0+256;y++)for(let x=x0;x<x0+256;x++,i++) {
       const rough=noise(x,y,10,41),r=random(x,y),f=noise(x,y,53,2)*.66+noise(x,y,25,3)*.25+rough*.09;
@@ -69,31 +64,14 @@ window.lykPreview=(()=>{
         if (r>.983&&height<19)c=0xc1d877;
         tint+=rough*.05;
       }
-      info[i]=world==='end'&&c===0x1e1830?21:world==='nether'?(f<.37?12:15):world==='end'?4:shore<0?3:
-        c===0xeadd9d||c===0xdacf89?4:height>=29?11:height>19?7:1;
-      info[65536+i]=height;
       heights[i]=height;
       const dy=i<256?0:height-heights[i-256],dx=i%256?height-heights[i-1]:0;
       const light=1+tint+max(-.23,min(.18,dy*.11+dx*.05));
       data[4*i]=(c>>16)*light;data[4*i+1]=((c>>8)&255)*light;data[4*i+2]=(c&255)*light;data[4*i+3]=255;
     }
     g.putImageData(image,0,0);g.translate(-x0,-y0);
-    const paintTypes={
-      '#22583c':2,'#31663c':2,'#347044':2,'#498242':2,'#458446':2,'#649840':2,
-      '#ccb16b':5,'#5a422c':6,'#bb9359':6,'#92693b':6,'#554233':6,
-      '#934d31':9,'#d27c4c':9,'#e29962':9,'#90653d':6,'#c29962':6,'#e3bf79':6,
-      '#66625b':8,'#adb0a4':7,'#80623c':14,'#5089a3':3,'#d2bb4f':13,'#a2a341':13,
-      '#8e9185':9,'#b8bcb0':7,'#4b91af':3,'#43374f':7,'#221931':7,'#dc79de':19};
     const box=(x,y,w,h,color)=>{
       x=floor(x);y=floor(y);g.fillStyle=color;g.fillRect(x,y,w,h);
-      const m=paintTypes[color];
-      if(!m)return;
-      for(let z=max(y0,y);z<min(y0+256,y+h);z++)for(let a=max(x0,x);a<min(x0+256,x+w);a++){
-        const index=(z-y0)*256+a-x0;
-        info[index]=m;
-        info[65536+index]=m===2?heights[index]+5+(color==='#458446'||color==='#649840'?2:0):
-          m===5?heights[index]:m===3?0:m===13||m===14?8:water(a,z)<3?2:14;
-      }
     };
     if(world==='end') {
       for(let j=0;j<10;j++){

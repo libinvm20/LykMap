@@ -58,20 +58,22 @@
       let image;
       if (demo) image=demo.tile(key);
       else {
-        // A binary response preserves the private PNG metadata through image proxies.
-        const query=entry.focus==null?'':'?focus='+entry.focus;
-        const response=await fetch('/tiles/'+key+'.tile'+query,{cache:'no-store',signal:AbortSignal.timeout(12000)});
-        if (response.status===200) {
-          const data=await response.blob();
-          const blob=data.slice(0,data.size,'image/png');
+        const response=await fetch('/tiles/'+key+'.png',{cache:'no-cache',signal:AbortSignal.timeout(12000)});
+        if(response.status===202) {
+          // Keep the last complete image while the worker is busy or TPS protection is active.
+          entry.done=true;
+          const retry=state.status==='live'?1000:5000;
+          setTimeout(()=>{if(tiles.get(key)===entry){entry.stale=true;schedule();}},retry);
+          return;
+        }
+        if(response.status===200) {
+          const blob=await response.blob();
           if (window.createImageBitmap) image=await createImageBitmap(blob);
           else {
             const url=URL.createObjectURL(blob);
             try { image=new Image(); image.src=url; await image.decode(); }
             finally { URL.revokeObjectURL(url); }
           }
-          // An unreadable optional chunk must never hide the overview.
-          await LykDetail.attach(image,blob).catch(()=>{});
         } else if(response.status!==204) throw Error(response.status);
       }
       if (tiles.get(key)===entry) { entry.img?.close?.(); entry.img=image; entry.done=true; }
@@ -83,43 +85,60 @@
       }
     } finally { loading--; schedule(); }
   }
+  // Each level uses 256px images. Start with the overview, then paint finished
+  // server PNGs over it. No block data, texture unpacking or model work on the client.
+  function detailLevel() {
+    const options=state.rendering;
+    if(demo || !$('detail').checked || !options || options.max<=1 || zoom<1.5)return 1;
+    let level=options.max;
+    const budget=Math.min(96,Math.max(16,Math.ceil(w*h/20000)));
+    while(level>1) {
+      const edge=tileSize*zoom/level;
+      if(level<=zoom*Math.min(2,dpr)*1.6 && (Math.ceil(w/edge)+1)*(Math.ceil(h/edge)+1)<=budget)break;
+      level/=2;
+    }
+    return !options.levels && level!==options.max ? 1 : level;
+  }
+
   function terrain() {
-    const size=tileSize*zoom;
-    const x0=Math.floor((cx-w/(2*zoom))/tileSize), x1=Math.floor((cx+w/(2*zoom))/tileSize);
-    const z0=Math.floor((cz-h/(2*zoom))/tileSize), z1=Math.floor((cz+h/(2*zoom))/tileSize);
+    const level=detailLevel();
     let pending=false, any=false;
-    visible=new Set(); todo=[];
+    visible=new Set();todo=[];
     ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,canvas.width,canvas.height);
-    for(let x=x0;x<=x1;x++) for(let z=z0;z<=z1;z++) {
-      const key=world+'/'+x+'/'+z;
-      visible.add(key);
-      const left=screenX(x*tileSize),top=screenZ(z*tileSize), item=tiles.get(key);
-      // Upgrade only on close views. Revisit an overview tile once when zooming into it.
-      const detail=!demo && $('detail').checked && zoom>=3;
-      const focus=detail ? clamp(Math.floor(cx/16)-x*16,0,15)+16*clamp(Math.floor(cz/16)-z*16,0,15) : null;
-      if (!item || item.stale || (detail && item.done && item.focus==null)) {
-        todo.push({key,focus,dist:(left+size/2-w/2)**2+(top+size/2-h/2)**2});pending=true;
-        if (!item) continue;
+    function layer(q) {
+      const span=tileSize/q,size=span*zoom;
+      const x0=Math.floor((cx-w/(2*zoom))/span), x1=Math.floor((cx+w/(2*zoom))/span);
+      const z0=Math.floor((cz-h/(2*zoom))/span), z1=Math.floor((cz+h/(2*zoom))/span);
+      for(let x=x0;x<=x1;x++)for(let z=z0;z<=z1;z++) {
+        const key=world+'/'+(q===1?'':q+'/')+x+'/'+z;
+        visible.add(key);
+        const left=screenX(x*span),top=screenZ(z*span),item=tiles.get(key);
+        if(!item || item.stale) {
+          if(q===1 || !anim)todo.push({key,q,x,z,dist:(left+size/2-w/2)**2+(top+size/2-h/2)**2});
+          if(q===1)pending=true;
+          if(!item)continue;
+        }
+        item.last=performance.now();
+        if(!item.done && q===1)pending=true;
+        if(!item.img)continue;
+        any=true;
+        const l=Math.round(left*dpr),t=Math.round(top*dpr);
+        ctx.drawImage(item.img,l,t,Math.round((left+size)*dpr)-l,Math.round((top+size)*dpr)-t);
       }
-      item.last=performance.now();
-      if(!item.done) pending=true;
-      if(!item.img) continue;
-      any=true;
-      const l=Math.round(left*dpr), t=Math.round(top*dpr);
-      ctx.drawImage(item.img,l,t,Math.round((left+size)*dpr)-l,Math.round((top+size)*dpr)-t);
     }
-    todo.sort((a,b)=>a.dist-b.dist);
+    layer(1);
+    if(level>1)layer(level);
+    todo.sort((a,b)=>a.q-b.q || a.dist-b.dist);
     const batch=Math.min((demo?3:6)-loading,todo.length);
-    for (let i=0;i<batch;i++) {
-      const entry={last:performance.now(),focus:todo[i].focus,img:tiles.get(todo[i].key)?.img}; tiles.set(todo[i].key,entry);
-      loadTile(todo[i].key,entry);
+    for(let i=0;i<batch;i++) {
+      const {key,q,x,z}=todo[i];
+      const entry={last:performance.now(),img:tiles.get(key)?.img,world,q,x,z};
+      tiles.set(key,entry);
+      loadTile(key,entry);
     }
-    if (tiles.size>192) {
+    if(tiles.size>192) {
       const spare=[...tiles].filter(([k])=>!visible.has(k)).sort((a,b)=>a[1].last-b[1].last);
-      for(const [k] of spare) { if(tiles.size<=192) break; forget(k); }
-    }
-    if ($('detail').checked && zoom>=3 && any) {
-      LykDetail.draw(ctx,tiles,world,cx,cz,zoom,w,h,dpr,schedule);
+      for(const [k] of spare){if(tiles.size<=192)break;forget(k);}
     }
     ctx.setTransform(dpr,0,0,dpr,0,0);
     if ($('grid').checked) {
@@ -373,6 +392,12 @@
       $('serverLogo').src='/logo?v='+data.branding;
       $('favicon').href='/favicon?v='+data.branding;
     }
+    if(state.rendering?.version!==data.rendering?.version) {
+      for(const [key,tile] of tiles)if(tile.q>1)forget(key);
+    }
+    const renderer=data.rendering;
+    $('quality').textContent=demo?'Demo':renderer?.max>1?renderer.max+'×':
+      ({loading:'Loading',unavailable:'Unavailable',off:'Off'}[renderer?.status]||'Overview');
     state=data; online=true;document.body.classList.add('connected');
     conditions(data);
     const title=data.title || 'LykMap';
@@ -394,7 +419,14 @@
       if (revision==null || changes.revision!==revision+1 || !changes.tiles.length || changes.tiles.includes('*')) {
         for (const key of tiles.keys()) forget(key);
       } else for(const key of changes.tiles) {
-        const tile=tiles.get(key); if(tile) tile.stale=true;
+        const [dim,sx,sz]=key.split('/'),x=Number(sx),z=Number(sz);
+        for(const tile of tiles.values()) {
+          if(tile.world!==dim)continue;
+          // The edge of an adjacent image may depend on this tile's lighting.
+          const pad=tile.q===1?0:1;
+          if(tile.x>=x*tile.q-pad && tile.x<(x+1)*tile.q+pad &&
+             tile.z>=z*tile.q-pad && tile.z<(z+1)*tile.q+pad)tile.stale=true;
+        }
       }
       revision=changes.revision;
     }
@@ -428,7 +460,6 @@
   $('showPlayers').onchange=$('showMarkers').onchange=syncPins;$('grid').onchange=$('border').onchange=schedule;
   try { $('detail').checked=localStorage.getItem('lykmap-detail')!=='off'; } catch {}
   $('detail').onchange=()=>{
-    if(!$('detail').checked)LykDetail.clear();
     try {localStorage.setItem('lykmap-detail',$('detail').checked?'on':'off');} catch {}
     schedule();
   };
@@ -460,7 +491,6 @@
   canvas.onpointerleave=()=>{pointer=null;setCoords();};
   canvas.onlostpointercapture=canvas.onpointerup=canvas.onpointercancel=e=>pointers.delete(e.pointerId);
   document.onkeydown=e=>{
-    if($('packDialog').open)return;
     if(e.key==='Escape'){$('notice').hidden=true;follow(null);menu('worldList','worldButton',false);menu('layersMenu','layerButton',false);return;}
     if(e.target.tagName==='INPUT'||e.ctrlKey||e.metaKey||e.altKey)return;
     if(['+','='].includes(e.key))zoomAt(2);else if(e.key==='-')zoomAt(.5);
@@ -470,21 +500,6 @@
   window.addEventListener('resize',resize);
   mobile.addEventListener('change',()=>collapse(mobile.matches));
   collapse(mobile.matches);resize();
-  $('packOpen').onclick=()=>{
-    menu('layersMenu','layerButton',false);
-    $('packDialog').showModal();
-  };
-  $('packClose').onclick=()=>$('packDialog').close();
-  $('packDialog').onclose=()=>$('layerButton').focus();
-  LykPack.init(enable=>{
-    LykDetail.clear();
-    if(enable){
-      $('detail').checked=true;
-      $('detail').onchange();
-      if(zoom<8)fly(cx,cz,12);
-    }
-    schedule();
-  });
   if(demo) demo.start(update);
   else {
     const events=new EventSource('/events');

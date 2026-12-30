@@ -5,28 +5,36 @@ import java.net.*;
 import java.nio.file.*;
 import java.security.*;
 import java.util.HexFormat;
-import java.util.zip.*;
+
 
 /** The only automatic source is this exact 26.4.1 template. Never publish arbitrary local ZIPs. */
 final class DefaultPack {
     static final String FILENAME = "minecraft-default-resource-pack-template-original-26.4.1.zip";
-    static final String ROUTE = "/textures/26.4.1.zip";
     static final String HASH = "0e3a78086b9e89fae86f73194e1b0b0e4441f14f997df8b1cdae83740746a128";
     private static final String SOURCE = "https://mediafilez.forgecdn.net/files/10393/570/" + FILENAME;
     private static final int SIZE = 5_805_588;
-    private volatile byte[] data;
+    private volatile BlockTextures textures;
     private volatile String status = "loading";
 
-    byte[] data() { return data; }
+    BlockTextures textures() { return textures; }
     String status() { return status; }
 
-    DefaultPack(Path folder) {
-        Thread.ofVirtual().name("LykMap-default-pack").start(() -> {
+    DefaultPack(Path folder, String name, boolean download) {
+        Thread.ofVirtual().name("LykMap-pack-loader").start(() -> {
             try {
                 Files.createDirectories(folder);
-                var source = folder.resolve(FILENAME);
+                Path source = folder.resolve(name.equals("default") ? FILENAME : name);
+                if (name.equals("default") && !download && Files.notExists(source)) {
+                    status = "off";
+                    return;
+                }
                 byte[] bytes;
-                if (Files.exists(source,LinkOption.NOFOLLOW_LINKS)) {
+                if (!name.equals("default")) {
+                    try (var in = Files.newInputStream(source,LinkOption.NOFOLLOW_LINKS)) {
+                        bytes = in.readNBytes(32*1024*1024+1);
+                    }
+                    if (bytes.length > 32*1024*1024) throw new IOException("Pack exceeds 32 MiB");
+                } else if (Files.exists(source,LinkOption.NOFOLLOW_LINKS)) {
                     try (var in = Files.newInputStream(source,LinkOption.NOFOLLOW_LINKS)) {
                         bytes = verified(in);
                     }
@@ -35,7 +43,7 @@ final class DefaultPack {
                     connection.setInstanceFollowRedirects(false);
                     connection.setConnectTimeout(10_000);
                     connection.setReadTimeout(20_000);
-                    connection.setRequestProperty("User-Agent","LykMap/0.4.1");
+                    connection.setRequestProperty("User-Agent","LykMap/0.5.0");
                     try (var in = connection.getInputStream()) {
                         bytes = verified(in);
                     } finally { connection.disconnect(); }
@@ -47,13 +55,12 @@ final class DefaultPack {
                         } finally { Files.deleteIfExists(temp); }
                     } catch (IOException e) { LykMap.LOG.warn("Could not cache default textures: {}", e.getMessage()); }
                 }
-                data = blocks(bytes);
+                textures = new BlockTextures(bytes);
                 status = "ready";
-                LykMap.LOG.info("LykMap default 26.4.1 block textures ready");
+                LykMap.LOG.info("LykMap server textures ready ({})",name);
             } catch (Exception e) {
                 status = "unavailable";
-                LykMap.LOG.warn("LykMap default textures unavailable ({}). Place the original 26.4.1 ZIP at {} and run /lykmap reload.",
-                        e.getMessage(),folder.resolve(FILENAME));
+                LykMap.LOG.warn("Cannot read {} textures ({}). Check {} and run /lykmap reload.",name,e.getMessage(),folder);
             }
         });
     }
@@ -63,25 +70,5 @@ final class DefaultPack {
         if (bytes.length != SIZE || !HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)).equals(HASH))
             throw new IOException("Resource pack checksum mismatch");
         return bytes;
-    }
-
-    // Executed once for a verified archive. Only block resources reach the web layer.
-    static byte[] blocks(byte[] verified) throws IOException {
-        var output = new ByteArrayOutputStream();
-        try (var in = new ZipInputStream(new ByteArrayInputStream(verified));
-             var zip = new ZipOutputStream(output)) {
-            for (ZipEntry entry; (entry = in.getNextEntry()) != null;) {
-                var name = entry.getName();
-                if (!((name.startsWith("assets/minecraft/textures/block/") && name.endsWith(".png"))
-                     || ((name.startsWith("assets/minecraft/models/block/") || name.startsWith("assets/minecraft/blockstates/"))
-                         && name.endsWith(".json")))) continue;
-                var item = new ZipEntry(name);
-                item.setTimeLocal(java.time.LocalDateTime.of(2026,1,1,0,0));
-                zip.putNextEntry(item);
-                in.transferTo(zip);
-                zip.closeEntry();
-            }
-        }
-        return output.toByteArray();
     }
 }

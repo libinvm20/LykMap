@@ -48,6 +48,24 @@ final class SurfaceTile {
         }
     }
 
+    // Serve plain images only. Never send our material, height or state records over HTTP.
+    static byte[] overview(byte[] png) throws IOException {
+        int start=HEADER;
+        java.nio.ByteBuffer buffer=java.nio.ByteBuffer.wrap(png);
+        while(start+12<=png.length) {
+            int tag=buffer.getInt(start+4);
+            if(tag!=TAG && tag!=BLOCKS)break;
+            int size=buffer.getInt(start);
+            if(size<1 || size>png.length-start-12)throw new IOException("Invalid surface header");
+            start+=size+12;
+        }
+        if(start==HEADER)return png;
+        byte[] result=new byte[HEADER+png.length-start];
+        System.arraycopy(png,0,result,0,HEADER);
+        System.arraycopy(png,start,result,HEADER,png.length-start);
+        return result;
+    }
+
     // Two little-endian index planes, followed by a UTF-8 dictionary. Zero means unknown.
     private void readBlocks(DataInputStream in, int size) throws IOException {
         if (size < 2 || size > MAX_BLOCK_BYTES) throw new IOException("Invalid palette size");
