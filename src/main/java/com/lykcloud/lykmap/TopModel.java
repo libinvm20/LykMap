@@ -137,6 +137,17 @@ final class TopModel {
         }
     }
 
+    // Bamboo leaves are already colored in the pack. Draw their alpha mask
+    // below the tip and leave transparent holes open to the surveyed ground.
+    void bambooCrown(int[] sprite) {
+        for(int i=0;i<256;i++) {
+            if ((sprite[i]>>>24)==0 || depth[i]>=15) continue;
+            pixels[i]=sprite[i];
+            depth[i]=15;
+            drawn=true;
+        }
+    }
+
     void portal(int[] sprite, boolean alongX) {
         for(int z=6;z<10;z++) for(int x=0;x<16;x++) {
             int i=alongX?z*16+x:x*16+z;

@@ -224,6 +224,10 @@ final class TileStore implements AutoCloseable {
         var below=s.below==null ? null : s.below[i];
         if (below!=null && below.topTint()!=0) {
             String state=s.states[i];
+            if (s.materials[i]==1 && Terrain.verticalPlant(state)) {
+                int coverage=state.contains(",leaves=large") ? 55 : state.contains(",leaves=small") ? 27 : 8;
+                c=Terrain.blend(below.color(),c,coverage);
+            }
             if (state!=null && (s.materials[i]==22 || state.contains(",flower_amount="))) {
                 // Approximate scatter coverage at one pixel per block. The detail
                 // renderer instead composites the exact model and alpha mask.

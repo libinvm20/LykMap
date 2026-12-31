@@ -41,6 +41,14 @@ class ModelRenderTest {
             json(zip,"models/block/post","""
                 {"elements":[{"from":[6,0,6],"to":[10,16,10],"faces":{"up":{"texture":"test:block/sample"}}}]}
                 """);
+            json(zip,"minecraft:blockstates/bamboo","""
+                {"multipart":[{"apply":{"model":"test:block/post"}},
+                  {"when":{"leaves":"large|small"},"apply":{"model":"test:block/crown"}}]}
+                """);
+            json(zip,"models/block/crown","""
+                {"textures":{"texture":"test:block/crown"},"elements":[
+                  {"from":[0,0,8],"to":[16,16,8],"faces":{"north":{"texture":"#texture","tintindex":0}}}]}
+                """);
             json(zip,"models/block/rail","""
                 {"elements":[{"from":[7,11,0],"to":[9,14,9],"faces":{"up":{"texture":"test:block/sample"}}}]}
                 """);
@@ -83,6 +91,10 @@ class ModelRenderTest {
             img.setRGB(2,1,0xff808080);
             img.setRGB(3,1,0xffc0c0c0);
             zip.putNextEntry(new ZipEntry("assets/test/textures/block/scatter.png"));
+            ImageIO.write(img,"png",zip);
+            zip.closeEntry();
+            img.setRGB(7,7,0xff557722);
+            zip.putNextEntry(new ZipEntry("assets/test/textures/block/crown.png"));
             ImageIO.write(img,"png",zip);
             zip.closeEntry();
             for(int z=0;z<16;z++)for(int x=0;x<16;x++)img.setRGB(x,z,0xff000033|(x<<16)|(z<<8));
@@ -147,6 +159,61 @@ class ModelRenderTest {
         assertEquals(grass,detail.getRGB(4,4));
     }
 
+    @Test void bambooRetainsItsCapLeafColorsAndDistantGround() throws Exception {
+        var textures=pack();
+        String bamboo="minecraft:bamboo,age=1,leaves=";
+        assertEquals(16,count(textures.face(bamboo+"none",1,0)));
+        for (String size:List.of("small","large")) {
+            var face=textures.face(bamboo+size,1,0);
+            assertEquals(18,count(face));
+            assertEquals(15,face.height(2,1));
+            assertEquals(16,face.height(7,7));
+            assertEquals(0,face.height(0,0));
+            assertFalse(face.tint());
+        }
+        Path path=root.resolve("jungle.png");
+        var tile=new SurfaceTile(path);
+        tile.set(0,0,0xff59c93c,(byte)1,(short)94,bamboo+"large");
+        var floor=new ColumnLayers.Layer("test:floor",0xff425630,1,14,null,0xff59c93c);
+        tile.layers.set(0,floor);
+        tile.save(path);
+        var saved=new SurfaceTile(path);
+        assertEquals(floor,saved.layers.get(0));
+        assertArrayEquals(new int[0],saved.missing(0));
+        var image=ImageIO.read(new ByteArrayInputStream(render(saved,textures).png()));
+        assertEquals(0xff808080,image.getRGB(2,1),"precolored leaves");
+        assertEquals(0xff070733,image.getRGB(7,7),"stalk above the crown");
+        assertEquals(0xff425630,image.getRGB(0,0),"floor visible between leaves");
+    }
+
+    @Test void v2SurveysRefreshOnlyChunksWithVerticalPlants() throws Exception {
+        var path=root.resolve("old-jungle.png");
+        var tile=new SurfaceTile(path);
+        tile.set(0,0,0xff668833,(byte)1,(short)80,"minecraft:bamboo,age=1,leaves=large");
+        tile.set(16,0,0xff668833,(byte)1,(short)80,"minecraft:vine,north=true");
+        tile.set(0,32,0xff668833,(byte)1,(short)80,"minecraft:sugar_cane,age=0");
+        tile.set(32,0,0xff668833,(byte)6,(short)80,"minecraft:bamboo_planks");
+        tile.set(48,0,0xff668833,(byte)2,(short)80,"minecraft:jungle_leaves,persistent=true");
+        tile.save(path);
+        layerVersion(path,2);
+        var old=new SurfaceTile(path);
+        assertArrayEquals(new int[]{0,1,32},old.missing(0));
+        old.layers.legacy.clear(0);
+        old.save(path);
+        assertArrayEquals(new int[]{1,32},new SurfaceTile(path).missing(0));
+    }
+
+    private static void layerVersion(Path path,int version) throws IOException {
+        var png=Files.readAllBytes(path);
+        var bytes=ByteBuffer.wrap(png);
+        int at=33;
+        while(bytes.getInt(at+4)!=ColumnLayers.TAG) at+=12+bytes.getInt(at);
+        int size=bytes.getInt(at);
+        png[at+8]=(byte)version;
+        bytes.putInt(at+8+size,SurfaceTile.crc(ColumnLayers.TAG,Arrays.copyOfRange(png,at+8,at+8+size)));
+        Files.write(path,png);
+    }
+
     @Test void oldSurveysRefreshOnlyMappedChunksAndPreserveLongStates() throws Exception {
         Path path=root.resolve("old.png");
         var tile=new SurfaceTile(path);
@@ -157,14 +224,7 @@ class ModelRenderTest {
         tile.set(0,0,0xff915936,(byte)21,(short)78,"minecraft:leaf_litter,facing=north");
         tile.save(path);
         assertEquals(state,new SurfaceTile(path).states[3*256+19]);
-        var png=Files.readAllBytes(path);
-        var bytes=ByteBuffer.wrap(png);
-        int at=33;
-        while(bytes.getInt(at+4)!=ColumnLayers.TAG) at+=12+bytes.getInt(at);
-        int size=bytes.getInt(at);
-        png[at+8]=1;
-        bytes.putInt(at+8+size,SurfaceTile.crc(ColumnLayers.TAG,Arrays.copyOfRange(png,at+8,at+8+size)));
-        Files.write(path,png);
+        layerVersion(path,1);
         var old=new SurfaceTile(path);
         assertArrayEquals(new int[]{0,1},old.missing(0));
         old.layers.legacy.clear(0);

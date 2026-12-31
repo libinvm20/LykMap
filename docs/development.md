@@ -36,11 +36,12 @@ The detail cache key includes the pack, pixel-affecting settings, resolution, lo
 
 Grass and foliage use biome palettes, color overrides and grass modifiers. Leaf litter uses the dry foliage color. Some tree species have fixed tints. Other biomes use an estimate. Water color depends on biome and depth. Overview colors are independent of the selected resource pack.
 
-At close zoom the renderer projects the model from above, using face texture coordinates, rotations and height. It combines up to four visible layers within eight blocks of the top, stopping at an opaque floor or leaf canopy.
+At close zoom the renderer projects the model from above, using face texture coordinates, rotations and height. It combines up to four visible layers, stopping at an opaque floor or leaf canopy. The usual search depth is eight blocks. Columns topped by bamboo, vines or sugar cane can reach 64 blocks down. Repeated stalks share a layer so the floor can show through.
 
 - Fences, panes and walls use their actual connections. A standard lantern covers 6 × 6 pixels with a 4 × 4 cap at maximum detail.
 - Leaf litter, wildflowers, petals and candles use their amount and other block properties. At overview scale, ground cover blends with the floor. Close views use the model’s transparency.
 - Vertical ladders, vines and lichen appear along their supporting edges. Crops use overhead clusters that grow with the crop stage.
+- Bamboo uses the pack’s small or large leaf sprite around the stalk tip. Transparent pixels show the sampled terrain below.
 - Animated textures use their first square frame. Block entities, custom model loaders, geometry extending outside a block and complex multipart models can differ from the in-game view.
 
 ## Resource packs
@@ -68,9 +69,9 @@ Each overview PNG has one pixel per block. The server strips the following priva
 | --- | --- | --- |
 | `lyMD` | 1 | One material byte and two height bytes per column, in three compressed planes. |
 | `lyBS` | 1 | Two index planes and a UTF-8 palette of up to 2,047 block states. Index zero means missing state data. |
-| `lyLS` | 2 | Sparse lower surfaces, original surface tints and flags for chunks that still need upgrading. |
+| `lyLS` | 3 | Sparse lower surfaces, original surface tints and flags for chunks that still need upgrading. |
 
-Block IDs and properties are limited to 192 characters per state. The sampler excludes inventories, sign text and block entity data. Earlier layer records are read and flagged for an on-view refresh. Keep a compatible backup if you plan to downgrade.
+Block IDs and properties are limited to 192 characters per state. The sampler excludes inventories, sign text and block entity data. For version 2 records, only chunks containing exposed bamboo, vines or sugar cane receive new refresh flags. Version 1 records still require a full refresh of mapped chunks. Keep a compatible backup if you plan to downgrade.
 
 ## Performance and HTTP
 

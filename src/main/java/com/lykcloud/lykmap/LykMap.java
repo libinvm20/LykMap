@@ -24,7 +24,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.commands.CommandPermissionLevels;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.storage.LevelResource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -114,7 +113,7 @@ public final class LykMap implements ModInitializer {
         if (e == null || !e.server.isSameThread() || e.http == null || e.pending.contains(chunk)) return;
         String world = e.loaded.get(chunk);
         if (world == null) return;
-        if (world.equals("nether") || pos.getY() >= chunk.getHeight(Heightmap.Types.WORLD_SURFACE,pos.getX(),pos.getZ())-ColumnLayers.MAX_DEPTH)
+        if (world.equals("nether") || Terrain.visibleChange(chunk,pos))
             e.pending.add(chunk);
     }
 

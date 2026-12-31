@@ -241,6 +241,7 @@ final class BlockTextures {
     }
 
     private static boolean tinted(String name,boolean mask) {
+        if(name.endsWith("/bamboo_stage0"))return false; // precolored sapling
         if(name.matches(".*/(?:cherry|pale_oak|red_poplar|orange_poplar|yellow_poplar|azalea|flowering_azalea)_leaves"))return false;
         return mask || name.endsWith("grass_block_top") || name.endsWith("_leaves") || name.endsWith("short_grass");
     }
@@ -282,6 +283,12 @@ final class BlockTextures {
         int pitch=turns(variant,"x"),yaw=turns(variant,"y");
         boolean lock=variant.has("uvlock") && variant.get("uvlock").getAsBoolean();
         boolean plantTint=false;
+        // Vanilla bamboo crowns are a second multipart model with two
+        // perpendicular upright planes. Retain their sprite even when the
+        // stalk has already painted its cap. Honor custom top geometry first.
+        int[] bambooLeaves=null;
+        boolean bamboo=id.equals("minecraft:bamboo") && pitch==0 && textures.containsKey("texture")
+                && !"none".equals(props.getOrDefault("leaves","none"));
         // Vertical edge-only multipart faces share the same output. Project each
         // attachment even when a previous part already painted another side.
         boolean edge=pitch==0 && switch (id) {
@@ -292,10 +299,15 @@ final class BlockTextures {
         if(elements!=null)for(int i=0;i<Math.min(256,elements.size());i++) {
             var element=elements.get(i).getAsJsonObject();
             var faces=object(element,"faces");
+            if (bamboo && (faces.has("up") || element.has("rotation"))) bamboo=false;
             for(var entry:faces.entrySet()) {
                 var face=entry.getValue().getAsJsonObject();
                 boolean tint=number(face,"tintindex",-1)>=0;
                 plantTint|=tint;
+                if (bamboo && entry.getKey().equals("north")) {
+                    int[][] sprite=image(path("textures",dereference(textures,str(face,"texture"))));
+                    if (sprite!=null) bambooLeaves=sprite[4];
+                }
                 boolean rim=edge && !element.has("rotation") && entry.getKey().equals("north");
                 if(!rim && !element.has("rotation") && !entry.getKey().equals(SIDES[pitch]))continue;
                 String ref=dereference(textures,str(face,"texture"));
@@ -305,6 +317,7 @@ final class BlockTextures {
                 else baked.paint(element,entry.getKey(),face,img[4],tinted(ref,tint),pitch,yaw,lock);
             }
         }
+        if (bamboo && bambooLeaves!=null) baked.bambooCrown(bambooLeaves);
         if(baked.drawn)return null;
         boolean water=id.equals("minecraft:water") || id.equals("minecraft:bubble_column");
         boolean horizontal=Set.of("x","z").contains(props.getOrDefault("axis","y"));

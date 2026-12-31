@@ -51,7 +51,7 @@ final class SurfaceTile {
                 readBlocks(in,blockSize);
                 blockSize=in.readInt();
                 if (in.readInt()==ColumnLayers.TAG) {
-                    layers.read(in,blockSize);
+                    layers.read(in,blockSize,states);
                     return;
                 }
             }

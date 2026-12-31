@@ -17,6 +17,23 @@ final class Terrain {
     private record Appearance(byte kind, String key, boolean partial) {}
     private static final ConcurrentHashMap<BlockState,Appearance> APPEARANCES = new ConcurrentHashMap<>();
 
+    static boolean verticalPlant(String key) {
+        return key!=null && (key.startsWith("minecraft:bamboo,") || key.equals("minecraft:bamboo")
+                || key.startsWith("minecraft:vine,") || key.equals("minecraft:vine")
+                || key.startsWith("minecraft:sugar_cane,") || key.equals("minecraft:sugar_cane"));
+    }
+
+    // Deep edits matter only under a tall plant. Most block changes need just
+    // the heightmap lookup, with no walk down the column on the server thread.
+    static boolean visibleChange(ChunkAccess chunk, BlockPos pos) {
+        int top=chunk.getHeight(Heightmap.Types.WORLD_SURFACE,pos.getX(),pos.getZ());
+        int depth=top-pos.getY();
+        if (depth<=ColumnLayers.MAX_DEPTH) return true;
+        if (depth>ColumnLayers.PLANT_DEPTH) return false;
+        var state=chunk.getBlockState(pos.atY(top));
+        return state.is(Blocks.BAMBOO) || state.is(Blocks.VINE) || state.is(Blocks.SUGAR_CANE);
+    }
+
     private static <T extends Comparable<T>> String property(BlockState state, Property<T> p) {
         return p.getName(state.getValue(p));
     }
@@ -140,16 +157,24 @@ final class Terrain {
                 y = Math.min(y, 120);
                 while (y > min && !chunk.getBlockState(pos.set(x,y,z)).isAir()) y--;
             }
-            int count=0;
-            for (; y >= min && (count==0 || levels[0]-y<=ColumnLayers.MAX_DEPTH); y--) {
+            int count=0, limit=ColumnLayers.MAX_DEPTH;
+            BlockState plant=null;
+            for (; y >= min && (count==0 || levels[0]-y<=limit); y--) {
                 var state = chunk.getBlockState(pos.set(x,y,z));
                 if (state.isAir()) continue;
+                // A run of stalks or hanging vines covers the same footprint
+                // repeatedly. Keep its crown and leave room for the real floor.
+                if (plant!=null && state.getBlock()==plant.getBlock()) continue;
                 MapColor map = state.getMapColor(chunk, pos);
                 if (state != previous) {
                     previous=state;
                     appearance=APPEARANCES.computeIfAbsent(state,Terrain::describe);
                 }
                 if (map==MapColor.NONE && !appearance.partial) continue;
+                if (count==0 && appearance.kind==1 && verticalPlant(appearance.key)) {
+                    plant=state;
+                    limit=ColumnLayers.PLANT_DEPTH;
+                }
                 // One water layer represents the whole column, down to a shallow bed.
                 if (count>0 && appearance.kind==3 && surfaces[count-1].kind==3) continue;
                 int rgb = map==MapColor.NONE ? 0xadc8cd : map.col;

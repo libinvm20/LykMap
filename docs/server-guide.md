@@ -113,6 +113,8 @@ Use square PNG files up to 2,048 pixels per side and 1 MiB each. Place them in t
 
 First, open **Map layers**, turn on **Terrain detail** and zoom in. Then run `/lykmap status`.
 
+**Bright green squares in the jungle?** Update to LykMap 0.6.3 or later. With `upgradeTiles=true`, zoom in and wait for the affected chunks to refresh. If any squares remain, stand in that area and run `/lykmap radiusrender 100`. Keep your existing map files.
+
 | Status | What to do |
 | --- | --- |
 | `textures loading` | Wait for the server to finish loading the pack. The simpler overview is available meanwhile. |

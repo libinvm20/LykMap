@@ -7,7 +7,8 @@ import java.util.zip.*;
 /** Extra visible surfaces below cutouts. Depth is measured from the top block, in blocks. */
 final class ColumnLayers {
     static final int TAG = 0x6c794c53; // lyLS, private PNG ancillary chunk
-    static final int MAX_DEPTH = 8, MAX_LAYERS = 4;
+    static final int MAX_DEPTH = 8, PLANT_DEPTH = 64, MAX_LAYERS = 4;
+    private static final int FORMAT = 3;
     private static final int MAX_BYTES = 4*1024*1024;
     // Only the first layer carries the unblended surface tint. The public overview
     // can then blend small ground cover without recoloring its close-up texture.
@@ -35,7 +36,7 @@ final class ColumnLayers {
     // Store a sorted sparse list of columns. Repeated names use short dictionary indices.
     byte[] encode() throws IOException {
         var bytes = new ByteArrayOutputStream();
-        bytes.write(2);
+        bytes.write(FORMAT);
         var ids = new HashMap<String,Integer>();
         try (var deflater = new Deflater(Deflater.BEST_SPEED);
              var out = new DataOutputStream(new DeflaterOutputStream(bytes,deflater))) {
@@ -62,11 +63,11 @@ final class ColumnLayers {
         return bytes.toByteArray();
     }
 
-    void read(DataInputStream input, int size) throws IOException {
+    void read(DataInputStream input, int size, String[] states) throws IOException {
         if (size<2 || size>MAX_BYTES) throw new IOException("Invalid layer size");
         byte[] bytes = new byte[size];
         input.readFully(bytes);
-        if (input.readInt()!=SurfaceTile.crc(TAG,bytes) || (bytes[0]!=1 && bytes[0]!=2))
+        if (input.readInt()!=SurfaceTile.crc(TAG,bytes) || bytes[0]<1 || bytes[0]>FORMAT)
             throw new IOException("Invalid layer data");
         var names = new ArrayList<String>();
         try (var zip=new InflaterInputStream(new ByteArrayInputStream(bytes,1,size-1));
@@ -77,6 +78,11 @@ final class ColumnLayers {
             // v1 skipped some visible blocks entirely and omitted model selectors. Only
             // mapped chunks are visited. Each replacement sample clears its own flag.
             if (bytes[0]==1) legacy.set(0,256);
+            // v2 could use every slot on the same stalk and lose the floor. Mark
+            // only affected chunks, retaining outstanding flags across partial saves.
+            if (bytes[0]==2) for (int i=0;i<states.length;i++) {
+                if (Terrain.verticalPlant(states[i])) legacy.set(((i>>8)&240) | ((i&255)>>4));
+            }
             int previous=-1;
             for (int first; (first=in.read())!=-1; ) {
                 int index = first<<8 | in.readUnsignedByte();
@@ -98,7 +104,7 @@ final class ColumnLayers {
             names.add(name);
         }
         int color=in.readInt(), kind=in.readUnsignedByte(), depth=in.readUnsignedByte();
-        if (depth<=lastDepth || depth>MAX_DEPTH) throw new IOException("Invalid layer depth");
+        if (depth<=lastDepth || depth>PLANT_DEPTH) throw new IOException("Invalid layer depth");
         return new Layer(names.get(id),color,kind,depth,readLayer(in,names,depth,count+1,0),topTint);
     }
 }
