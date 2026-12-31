@@ -1,12 +1,52 @@
-<img src="src/main/resources/web/logo.svg" alt="" width="68" align="right">
+<h1 align="center">
+  <img src="docs/images/lykmap.webp" width="100%" alt="LykMap">
+</h1>
 
-# LykMap
+<p align="center">
+  <strong>A live 2D map of your Minecraft server, right in your browser.</strong><br>
+  Explore builds, follow friends and share a spot on the map. Players don’t need to install anything.
+</p>
 
-**A live map of your Minecraft world, in your browser.** Explore builds from above, switch between dimensions and share a spot with friends. LykMap runs on the server. Players can use a phone or computer without installing anything.
+<p align="center">
+  <code>Minecraft 26.4.1</code> &nbsp; <code>Fabric</code> &nbsp; <code>Java 25</code> &nbsp; <code>Server-side</code>
+</p>
 
-[**Download LykMap**](https://github.com/libinvm20/LykMap/releases/latest) · [Install](#install-lykmap) · [Update](#update-lykmap) · [Server settings](docs/server-guide.md) · [Troubleshooting](#troubleshooting)
+<p align="center">
+  <a href="https://github.com/libinvm20/LykMap/releases/latest"><strong>Download&nbsp;LykMap</strong></a> ·
+  <a href="#gallery">Gallery</a> ·
+  <a href="#using-the-map">Player&nbsp;guide</a> ·
+  <a href="#install-lykmap">Install</a> ·
+  <a href="#update-lykmap">Update</a> ·
+  <a href="docs/server-guide.md">Settings</a> ·
+  <a href="#troubleshooting">Help</a>
+</p>
 
-## Just here to play?
+## Gallery
+
+Explore the Overworld, Nether and End. **Select any screenshot to enlarge it.**
+
+<p align="center">
+  <a href="docs/images/overview.webp?raw=true"><img src="docs/images/overview.webp" width="100%" alt="Overworld village with a bridge, spawn and portal markers, and a player list showing health and armor"></a>
+</p>
+
+<p align="center">
+  <a href="docs/images/nether.webp?raw=true"><img src="docs/images/nether.webp" width="49%" alt="The Nether with a saved lava crossing and the world selection menu open"></a>
+  <a href="docs/images/end.webp?raw=true"><img src="docs/images/end.webp" width="49%" alt="The End with its gateway, world border, chunk grid and map layer controls"></a>
+</p>
+
+These desktop views use the demo world and sample players. [Player locations are private by default](docs/server-guide.md#choose-what-players-can-see).
+
+### On your phone
+
+<p align="center">
+  <a href="docs/images/forest.webp?raw=true"><img src="docs/images/forest.webp" width="32%" alt="Close-up of leaf litter, flowers and tree shadows in a Fabric test world"></a>
+  <a href="docs/images/follow.webp?raw=true"><img src="docs/images/follow.webp" width="32%" alt="The mobile map following EmberFox along the shore in the demo world"></a>
+  <a href="docs/images/crops.webp?raw=true"><img src="docs/images/crops.webp" width="32%" alt="Top-down view of a wheat field at different growth stages in a Fabric test world"></a>
+</p>
+
+The forest and wheat field come from a Fabric test server. The center view shows **Follow** mode with a demo player.
+
+## Using the map
 
 Type `/lykmap url` in Minecraft chat or ask the server owner for the map link. If the address starts with `127.0.0.1`, ask for the shared link. That address only opens on the machine running the server.
 
@@ -78,4 +118,12 @@ Open `config/lykmap.properties` in your server folder. Change `title=Campfire SM
 
 [Add markers or a logo](docs/server-guide.md#customize-your-map) · [All settings](docs/server-guide.md#all-settings) · [Build and technical notes](docs/development.md)
 
-Made by **LykCloud** for **Campfire SMP**.
+---
+
+<p align="center">
+  <img src="src/main/resources/web/logo.svg" width="36" alt=""><br>
+  Made by <strong>LykCloud</strong> for <strong>Campfire SMP</strong><br>
+  <a href="https://github.com/libinvm20/LykMap/releases">All releases</a> ·
+  <a href="https://github.com/libinvm20/LykMap/issues">Report a problem</a> ·
+  <a href="#gallery">Back to gallery</a>
+</p>
