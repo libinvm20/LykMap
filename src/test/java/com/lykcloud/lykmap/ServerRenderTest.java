@@ -69,6 +69,24 @@ class ServerRenderTest {
         assertEquals(new TileStore.Key("end",-1,-2),new DetailRenderer.Key("end",8,-1,-9).parent());
     }
 
+    @Test void partialPacksOverrideOnlyTheirOwnFilesAndChangeTheCacheKey() throws Exception {
+        var bytes=new ByteArrayOutputStream();
+        try(var zip=new ZipOutputStream(bytes)) {
+            var img=new BufferedImage(16,16,BufferedImage.TYPE_INT_ARGB);
+            for(int y=0;y<16;y++)for(int x=0;x<16;x++)img.setRGB(x,y,0xffcc2244);
+            zip.putNextEntry(new ZipEntry("custom/assets/test/textures/block/face.png"));
+            ImageIO.write(img,"png",zip);
+            zip.closeEntry();
+        }
+        byte[] overlay=bytes.toByteArray();
+        var layered=new BlockTextures(overlay,fixture(77));
+        assertEquals(0xffcc2244,layered.face("test:log,axis=y",10,0).pixel(16,2,3));
+        assertNotEquals(new BlockTextures(overlay).version,layered.version);
+        assertNotEquals(new BlockTextures(fixture(77)).version,layered.version);
+        assertNotEquals(new BlockTextures(overlay,fixture(99)).version,layered.version);
+        assertThrows(IOException.class,()->new BlockTextures(new byte[4],fixture(77)));
+    }
+
     private DefaultPack loadPack(int blue) throws Exception {
         Files.write(folder.resolve("test.zip"),fixture(blue));
         var pack=new DefaultPack(folder,"test.zip",false);

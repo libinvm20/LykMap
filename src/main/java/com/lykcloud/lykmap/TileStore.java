@@ -225,7 +225,7 @@ final class TileStore implements AutoCloseable {
         if (below!=null && below.topTint()!=0) {
             String state=s.states[i];
             if (s.materials[i]==1 && Terrain.verticalPlant(state)) {
-                int coverage=state.contains(",leaves=large") ? 55 : state.contains(",leaves=small") ? 27 : 8;
+                int coverage=state.startsWith("minecraft:sugar_cane") || state.contains(",leaves=large") ? 55 : state.contains(",leaves=small") ? 27 : 8;
                 c=Terrain.blend(below.color(),c,coverage);
             }
             if (state!=null && (s.materials[i]==22 || state.contains(",flower_amount="))) {

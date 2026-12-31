@@ -41,6 +41,15 @@ class ModelRenderTest {
             json(zip,"models/block/post","""
                 {"elements":[{"from":[6,0,6],"to":[10,16,10],"faces":{"up":{"texture":"test:block/sample"}}}]}
                 """);
+            json(zip,"minecraft:models/block/sugar_cane","""
+                {"textures":{"cross":"test:block/crown","particle":"test:block/sample"},"elements":[
+                  {"from":[0,0,8],"to":[16,16,8],"faces":{"north":{"texture":"#cross","tintindex":0}}}]}
+                """);
+            json(zip,"minecraft:models/block/potted_fern","""
+                {"textures":{"plant":"test:block/crown"},"elements":[
+                  {"from":[5,0,5],"to":[11,6,11],"faces":{"up":{"texture":"test:block/sample"}}},
+                  {"from":[2,4,8],"to":[14,16,8],"faces":{"north":{"texture":"#plant","tintindex":0}}}]}
+                """);
             json(zip,"minecraft:blockstates/bamboo","""
                 {"multipart":[{"apply":{"model":"test:block/post"}},
                   {"when":{"leaves":"large|small"},"apply":{"model":"test:block/crown"}}]}
@@ -104,6 +113,13 @@ class ModelRenderTest {
             zip.putNextEntry(new ZipEntry("assets/test/textures/block/sample.png"));
             ImageIO.write(img,"png",zip);
             zip.closeEntry();
+            var atlas=new BufferedImage(64,64,BufferedImage.TYPE_INT_ARGB);
+            for(int y=0;y<64;y++)for(int x=0;x<64;x++)atlas.setRGB(x,y,0xff0000ee|(x<<16)|(y<<8));
+            for(String part:List.of("normal","normal_left","normal_right","ender","trapped","copper_oxidized")) {
+                zip.putNextEntry(new ZipEntry("assets/minecraft/textures/entity/chest/"+part+".png"));
+                ImageIO.write(atlas,"png",zip);
+                zip.closeEntry();
+            }
         }
         return new BlockTextures(bytes.toByteArray());
     }
@@ -160,6 +176,80 @@ class ModelRenderTest {
         var detail=ImageIO.read(new ByteArrayInputStream(render(new SurfaceTile(file),pack()).png()));
         assertEquals(0xff523723,detail.getRGB(2,1));
         assertEquals(grass,detail.getRGB(4,4));
+    }
+
+    @Test void caneUsesTheActualSpriteAndShowsTheGroundRegardlessOfAge() throws Exception {
+        var textures=pack();
+        var tile=new SurfaceTile(root.resolve("canal.png"));
+        for(int age=0;age<=15;age++) {
+            String key="minecraft:sugar_cane,age="+age;
+            var face=textures.face(key,1,age);
+            assertEquals(3,count(face));
+            assertTrue(face.tint());
+            assertEquals(0xff808080,face.pixel(16,2,1));
+            assertEquals(0xff557722,face.pixel(16,7,7));
+            assertEquals(0,face.height(5,7));
+            tile.set(age,0,0xff91bd59,(byte)1,(short)80,key);
+            tile.layers.set(age,new ColumnLayers.Layer("test:soil",0xff954721,5,1+age%3,null));
+        }
+        var image=ImageIO.read(new ByteArrayInputStream(render(tile,textures).png()));
+        for(int age=0;age<=15;age++) {
+            assertEquals(0xff495f2d,image.getRGB(age*16+2,1));
+            assertEquals(0xff954721,image.getRGB(age*16+5,7));
+        }
+    }
+
+    @Test void mixedModelOnlyTintsThePlant() throws Exception {
+        var textures=pack();
+        var tile=new SurfaceTile(root.resolve("pot.png"));
+        String key="minecraft:potted_fern";
+        tile.set(0,0,0xff91bd59,(byte)21,(short)70,key);
+        tile.layers.set(0,new ColumnLayers.Layer("test:soil",0xff954721,5,1,null));
+        var face=textures.face(key,21,1);
+        assertNotNull(face.tintedPart());
+        var image=ImageIO.read(new ByteArrayInputStream(render(tile,textures).png()));
+        assertEquals(0xff050533,image.getRGB(5,5),"untinted pottery");
+        assertEquals(0xff30580c,image.getRGB(7,7),"only the plant gets the grass tint");
+        assertEquals(0xff954721,image.getRGB(0,0),"visible ground");
+    }
+
+    @Test void chestLidsAndDoubleSeamsFollowTheFacing() throws Exception {
+        var textures=pack();
+        for(String block:List.of("chest","trapped_chest","ender_chest","waxed_oxidized_copper_chest")) {
+            String key="minecraft:"+block+",facing=";
+            var south=textures.face(key+"south",6,0);
+            assertEquals(198,count(south));
+            assertEquals(0xff1c00ee,south.pixel(16,1,1),"outer surface of the lid");
+            assertEquals(11,south.height(7,15));
+            assertEquals(0,south.height(7,0));
+            assertEquals(11,textures.face(key+"north",6,0).height(7,0));
+            assertEquals(11,textures.face(key+"east",6,0).height(15,7));
+            assertEquals(11,textures.face(key+"west",6,0).height(0,7));
+        }
+        var left=textures.face("minecraft:chest,facing=north,type=left",6,0);
+        var right=textures.face("minecraft:chest,facing=north,type=right",6,0);
+        assertEquals(14,left.height(15,7));
+        assertEquals(14,right.height(0,7));
+        assertEquals(0,left.height(0,7));
+        assertEquals(0,right.height(15,7));
+    }
+
+    @Test void previousTilesRefreshNewCutoutsIncludingLowerLayers() throws Exception {
+        var path=root.resolve("v3.png");
+        var tile=new SurfaceTile(path);
+        tile.set(0,0,0xff887766,(byte)6,(short)75,"minecraft:chest,type=single");
+        tile.set(16,0,0xff887766,(byte)1,(short)75,"minecraft:sugar_cane,age=5");
+        tile.set(32,0,0xff887766,(byte)21,(short)75,"minecraft:potted_fern");
+        tile.set(48,0,0xff887766,(byte)16,(short)75,"minecraft:glass");
+        tile.set(64,0,0xff668833,(byte)1,(short)75,"minecraft:bamboo,age=0,leaves=none");
+        tile.layers.set(48,new ColumnLayers.Layer("minecraft:red_banner,rotation=2",0xffc03030,21,1,null));
+        tile.save(path);
+        layerVersion(path,3);
+        var old=new SurfaceTile(path);
+        assertArrayEquals(new int[]{0,1,2,3},old.missing(0));
+        old.layers.legacy.clear(0);
+        old.save(path);
+        assertArrayEquals(new int[]{1,2,3},new SurfaceTile(path).missing(0));
     }
 
     @Test void bambooRetainsItsCapLeafColorsAndDistantGround() throws Exception {

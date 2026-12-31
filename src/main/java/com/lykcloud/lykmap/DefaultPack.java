@@ -34,28 +34,15 @@ final class DefaultPack {
                         bytes = in.readNBytes(32*1024*1024+1);
                     }
                     if (bytes.length > 32*1024*1024) throw new IOException("Pack exceeds 32 MiB");
-                } else if (Files.exists(source,LinkOption.NOFOLLOW_LINKS)) {
-                    try (var in = Files.newInputStream(source,LinkOption.NOFOLLOW_LINKS)) {
-                        bytes = verified(in);
+                    byte[] base=null;
+                    if(download && !name.equals(FILENAME)) {
+                        try { base=template(folder,folder.resolve(FILENAME)); }
+                        catch(IOException failure) {
+                            LykMap.LOG.warn("Default textures unavailable. Using {} alone: {}",name,failure.getMessage());
+                        }
                     }
-                } else {
-                    var connection = (HttpURLConnection) URI.create(SOURCE).toURL().openConnection();
-                    connection.setInstanceFollowRedirects(false);
-                    connection.setConnectTimeout(10_000);
-                    connection.setReadTimeout(20_000);
-                    connection.setRequestProperty("User-Agent","LykMap/0.6.2");
-                    try (var in = connection.getInputStream()) {
-                        bytes = verified(in);
-                    } finally { connection.disconnect(); }
-                    try {
-                        var temp = Files.createTempFile(folder,".pack-",".tmp");
-                        try {
-                            Files.write(temp,bytes);
-                            Files.move(temp,source);
-                        } finally { Files.deleteIfExists(temp); }
-                    } catch (IOException e) { LykMap.LOG.warn("Could not cache default textures: {}", e.getMessage()); }
-                }
-                textures = new BlockTextures(bytes);
+                    textures=new BlockTextures(bytes,base);
+                } else textures=new BlockTextures(template(folder,source));
                 status = "ready";
                 LykMap.LOG.info("LykMap server textures ready ({})",name);
             } catch (Exception e) {
@@ -63,6 +50,32 @@ final class DefaultPack {
                 LykMap.LOG.warn("Cannot read {} textures ({}). Check {} and run /lykmap reload.",name,e.getMessage(),folder);
             }
         });
+    }
+
+    private static byte[] template(Path folder,Path source) throws IOException,NoSuchAlgorithmException {
+        byte[] bytes;
+        if (Files.exists(source,LinkOption.NOFOLLOW_LINKS)) {
+            try (var in = Files.newInputStream(source,LinkOption.NOFOLLOW_LINKS)) {
+                bytes = verified(in);
+            }
+        } else {
+            var connection = (HttpURLConnection) URI.create(SOURCE).toURL().openConnection();
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(10_000);
+            connection.setReadTimeout(20_000);
+            connection.setRequestProperty("User-Agent","LykMap/0.6.5");
+            try (var in = connection.getInputStream()) {
+                bytes = verified(in);
+            } finally { connection.disconnect(); }
+            try {
+                var temp = Files.createTempFile(folder,".pack-",".tmp");
+                try {
+                    Files.write(temp,bytes);
+                    Files.move(temp,source);
+                } finally { Files.deleteIfExists(temp); }
+            } catch (IOException e) { LykMap.LOG.warn("Could not cache default textures: {}", e.getMessage()); }
+        }
+        return bytes;
     }
 
     static byte[] verified(InputStream in) throws IOException, NoSuchAlgorithmException {

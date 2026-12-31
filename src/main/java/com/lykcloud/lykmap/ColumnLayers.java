@@ -8,7 +8,7 @@ import java.util.zip.*;
 final class ColumnLayers {
     static final int TAG = 0x6c794c53; // lyLS, private PNG ancillary chunk
     static final int MAX_DEPTH = 8, PLANT_DEPTH = 64, MAX_LAYERS = 4;
-    private static final int FORMAT = 3;
+    private static final int FORMAT = 4;
     private static final int MAX_BYTES = 4*1024*1024;
     // Only the first layer carries the unblended surface tint. The public overview
     // can then blend small ground cover without recoloring its close-up texture.
@@ -80,8 +80,12 @@ final class ColumnLayers {
             if (bytes[0]==1) legacy.set(0,256);
             // v2 could use every slot on the same stalk and lose the floor. Mark
             // only affected chunks, retaining outstanding flags across partial saves.
-            if (bytes[0]==2) for (int i=0;i<states.length;i++) {
-                if (Terrain.verticalPlant(states[i])) legacy.set(((i>>8)&240) | ((i&255)>>4));
+            // v3 also needs the revised cane overview and floors under new cutouts.
+            if (bytes[0]==2 || bytes[0]==3) for (int i=0;i<states.length;i++) {
+                String key=states[i];
+                if ((bytes[0]==2 && Terrain.verticalPlant(key)) || Terrain.needsPlantOrFloor(key)
+                        || (key!=null && key.startsWith("minecraft:sugar_cane")))
+                    legacy.set(((i>>8)&240) | ((i&255)>>4));
             }
             int previous=-1;
             for (int first; (first=in.read())!=-1; ) {
@@ -89,7 +93,10 @@ final class ColumnLayers {
                 if (index<=previous) throw new IOException("Invalid layer order");
                 previous=index;
                 int topTint=bytes[0]>=2 ? in.readInt() : 0;
-                set(index,readLayer(in,names,0,1,topTint));
+                var layer=readLayer(in,names,0,1,topTint);
+                set(index,layer);
+                if(bytes[0]<4)for(var p=layer;p!=null;p=p.below())
+                    if(Terrain.needsPlantOrFloor(p.state()))legacy.set(((index>>8)&240) | ((index&255)>>4));
             }
         }
     }

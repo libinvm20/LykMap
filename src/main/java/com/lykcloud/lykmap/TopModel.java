@@ -7,7 +7,8 @@ import java.util.Arrays;
 final class TopModel {
     final int[] pixels = new int[256];
     private final double[] depth = new double[256];
-    boolean tinted, drawn, plant;
+    boolean drawn;
+    private final boolean[] tintMask = new boolean[256];
     int[][] vineSprite;
 
     TopModel() { Arrays.fill(depth,Double.NEGATIVE_INFINITY); }
@@ -112,7 +113,7 @@ final class TopModel {
             pixels[i]=color;
             depth[i]=height;
             drawn=true;
-            tinted|=tint;
+            tintMask[i]=tint;
         }
     }
 
@@ -130,7 +131,7 @@ final class TopModel {
                 if ((color>>>24)==0) continue;
                 if (16-y<depth[i]) break;
                 pixels[i]=color;
-                tinted|=tint;
+                tintMask[i]=tint;
                 depth[i]=16-y;
                 drawn=true;
                 break;
@@ -158,40 +159,75 @@ final class TopModel {
         }
     }
 
-    // Vertical plant quads are invisible from directly above. Use their actual opaque
-    // colors, ordered tip to root, to draw small crowns over the surveyed ground.
-    void plant(int[] sprite,boolean crop,boolean tint,int age,int maxAge) {
-        int[] colors=new int[256];
-        int n=0;
-        for(int c:sprite)if((c>>>24)>100)colors[n++]=c;
-        if(n==0)return;
-        double growth=age<0 ? Math.min(1,n/100.) : Math.clamp(age/(double)Math.max(1,maxAge),0,1);
-        double radius=crop ? 1.5+growth*2.6 : Math.clamp(Math.sqrt(n)*.67,3,7);
-        int spacing=crop ? 8 : 16;
-        for(int z=0;z<16;z++)for(int x=0;x<16;x++) {
-            int hash=(x*31+z*179+x*z*67)&255;
-            int clump=x/spacing+2*(z/spacing);
-            double dx=x%spacing+.5-spacing*.5, dz=z%spacing+.5-spacing*.5;
-            double d=Math.hypot(dx,dz)/radius;
-            double angle=Math.atan2(dz,dx)+clump*1.7;
-            if(d>.78+.22*Math.sin(angle*5)+.10*(hash/255.))continue;
-            int i=z*16+x;
-            int j=(int)(n*(.77*d+.18*hash/255.));
-            pixels[i]=colors[Math.min(n-1,j)];
-            depth[i]=Math.max(1,(4+10*growth)*(1-.6*d));
-            drawn=true;
+    // Vertical sheets present no area to a straight-down camera. Keep the actual
+    // sprite and alpha holes as a map symbol. Age counters (e.g. sugar cane)
+    // must not distort the sprite or change its height. Stage models pick the art.
+    void sprite(int[] pixels, boolean tint, int size, int yaw) {
+        int offset=(16-size)/2;
+        for(int v=0;v<size;v++)for(int u=0;u<size;u++) {
+            int x=(u*16+8)/size, z=(v*16+8)/size;
+            int height=size==16 ? 16-z : 16-v;
+            plot(u+offset,v+offset,height,pixels[z*16+x],tint,yaw);
         }
-        tinted=tint;
-        plant=true;
     }
 
-    void rotateCrown() {
-        int[] color=pixels.clone();
-        double[] height=depth.clone();
-        for(int i=0;i<256;i++) {
-            int source=(15-i%16)*16+i/16;
-            pixels[i]=color[source];
-            depth[i]=height[source];
+    // Four crop quads meet at (4,4), (12,4), (4,12) and (12,12).
+    // Read the stage's actual image, keeping the opaque parts of each stalk
+    // together rather than scattering its palette over generated petals.
+    void crop(int[] pixels, boolean tint, int age, int maxAge) {
+        int first=256,last=-1;
+        for(int i=0;i<256;i++)if((pixels[i]>>>24)!=0) {
+            first=Math.min(first,i/16);
+            last=i/16;
         }
+        if(last<0)return;
+        double growth=age<0 ? (last-first+1)/16. : Math.clamp((double)age/maxAge,0,1);
+        double radius=1.46+growth*2.92;
+        for(int z=0;z<16;z++)for(int x=0;x<16;x++) {
+            double dx=x%8-3.5,dz=z%8-3.5;
+            if(dx*dx+dz*dz>radius*radius)continue;
+            int u=Math.clamp((int)(8+8*dx/radius),0,15);
+            int v=Math.clamp(first+(int)((last-first+1)*(.5+.5*dz/radius)),first,last);
+            plot(x,z,Math.max(1,16-v),pixels[16*v+u],tint,0);
+        }
+        // Very young sprouts can be thinner than the projected sample grid.
+        if(!drawn)sprite(pixels,tint,16,0);
+    }
+
+    void plot(int x,int z,int height,int color,boolean tint,int yaw) {
+        if((color>>>24)==0)return;
+        for(int n=0;n<yaw;n++){int old=x;x=15-z;z=old;}
+        int i=z*16+x;
+        if(depth[i]>height)return;
+        pixels[i]=color;
+        tintMask[i]=tint;
+        depth[i]=height;
+        drawn=true;
+    }
+
+    // State-dependent tints such as redstone power never use a biome color.
+    void colorize(int rgb) {
+        for(int i=0;i<pixels.length;i++)if(tintMask[i]) {
+            int color=pixels[i], result=color&0xff000000;
+            for(int shift=0;shift<=16;shift+=8)
+                result|=(((color>>shift)&255)*((rgb>>shift)&255)+127)/255<<shift;
+            pixels[i]=result;
+            tintMask[i]=false;
+        }
+    }
+
+    // Most models are either all tinted or entirely precolored. Only build a
+    // second set of mip levels when both kinds survive depth testing.
+    int[] tintedPixels() {
+        boolean tinted=false,plain=false;
+        for(int i=0;i<256;i++)if((pixels[i]>>>24)!=0) {
+            if(tintMask[i])tinted=true;
+            else plain=true;
+        }
+        if(!tinted)return null;
+        if(!plain)return pixels;
+        var part=pixels.clone();
+        for(int i=0;i<256;i++)if(!tintMask[i])part[i]=0;
+        return part;
     }
 }

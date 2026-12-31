@@ -14,7 +14,9 @@ import javax.imageio.stream.MemoryCacheImageInputStream;
 
 /** Resource data stays on the server. After publication only the tile worker uses the caches. */
 final class BlockTextures {
-    private static final Pattern ASSET = Pattern.compile("(?:[^/]+/)?(assets/[a-z0-9_.-]+/(?:textures/block/[a-z0-9_./-]+\\.png|(?:blockstates|models/block)/[a-z0-9_./-]+\\.json))");
+    private static final Pattern ASSET = Pattern.compile("(?:[^/]+/)?(assets/[a-z0-9_.-]+/(?:textures/block/[a-z0-9_./-]+\\.png|"
+            +"textures/entity/(?:chest|shulker|conduit|copper_golem|decorated_pot|skeleton|player/wide|creeper|zombie|piglin|enderdragon|banner|end_portal)/[a-z0-9_]+\\.png|"
+            +"(?:blockstates|models/block)/[a-z0-9_./-]+\\.json))");
     private static final JsonObject EMPTY = new JsonObject();
     private static final String[] SIDES = {"up","north","down","south"};
     // Legacy tiles may lack exact IDs until a saved-chunk scan finishes.
@@ -24,6 +26,7 @@ final class BlockTextures {
     private final Map<String,byte[]> assets = new HashMap<>();
     private final Map<String,JsonObject> models = lru(384);
     private final Map<String,int[][]> images = lru(512);
+    private final Map<String,BufferedImage> sheets = lru(4);
     private final Map<String,List<Face>> states = lru(1024);
     final String version;
 
@@ -33,10 +36,24 @@ final class BlockTextures {
         };
     }
 
-    BlockTextures(byte[] zip) throws IOException {
+    BlockTextures(byte[] zip) throws IOException { this(zip,null); }
+
+    // A named pack may replace just a few sprites. Let its blockstates and
+    // models inherit missing parents and textures from the verified template.
+    BlockTextures(byte[] zip,byte[] base) throws IOException {
         try {
-            version = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(zip));
-        } catch (NoSuchAlgorithmException e) { throw new AssertionError(e); }
+            var hash=MessageDigest.getInstance("SHA-256");
+            if(base!=null)hash.update(hash.digest(base));
+            version=HexFormat.of().formatHex(hash.digest(zip));
+        } catch(NoSuchAlgorithmException e) { throw new AssertionError(e); }
+        if(base!=null)readPack(base);
+        readPack(zip);
+        if (assets.keySet().stream().filter(k->k.endsWith(".png")).noneMatch(k->image(k)!=null))
+            throw new IOException("Missing readable block textures");
+    }
+
+    private void readPack(byte[] zip) throws IOException {
+        var seen=new HashSet<String>();
         int total=0, count=0;
         try (var in = new ZipInputStream(new ByteArrayInputStream(zip))) {
             for (ZipEntry entry; (entry=in.getNextEntry())!=null;) {
@@ -49,11 +66,14 @@ final class BlockTextures {
                 byte[] data=in.readNBytes(cap+1);
                 if (data.length>cap || (total+=data.length)>24*1024*1024)
                     throw new IOException("Pack exceeds decoded resource limits");
-                if (relevant && assets.put(match.group(1),data)!=null) throw new IOException("Duplicate block resource");
+                if (relevant) {
+                    String key=match.group(1);
+                    if(!seen.add(key))throw new IOException("Duplicate block resource");
+                    assets.put(key,data);
+                }
             }
         }
-        if (assets.keySet().stream().filter(k->k.endsWith(".png")).noneMatch(k->image(k)!=null))
-            throw new IOException("Missing readable block textures");
+        if(seen.isEmpty())throw new IOException("No supported resources");
     }
 
     private static String path(String group,String id) {
@@ -92,22 +112,35 @@ final class BlockTextures {
         if (images.containsKey(name)) return images.get(name);
         var bytes=assets.get(name);
         if (bytes==null) return null;
+        var img=decode(bytes,false);
         int[][] levels=null;
+        if(img!=null) {
+            int width=img.getWidth();
+            levels=scale(img.getRGB(0,0,width,width,null,0,width),width);
+        }
+        images.put(name,levels);
+        return levels;
+    }
+
+    private BufferedImage sheet(String id) {
+        return sheets.computeIfAbsent(id,k->{
+            var data=assets.get(path("textures","entity/"+k));
+            return data==null ? null : decode(data,true);
+        });
+    }
+
+    private static BufferedImage decode(byte[] bytes,boolean sheet) {
         try (var input=new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))) {
             ByteBuffer png=ByteBuffer.wrap(bytes);
             int width=png.getInt(16), height=png.getInt(20);
             if (png.getLong(0)!=0x89504e470d0a1a0aL || png.getInt(12)!=0x49484452 ||
-                    width<1 || width>512 || height<width || height>8192 || width*height>2_097_152)
+                    width<1 || width>512 || height<1 || height>8192 || width*height>2_097_152
+                    || (sheet ? height>512 : height<width))
                 throw new IOException("Invalid texture size");
-            BufferedImage img;
             var reader=ImageIO.getImageReadersByFormatName("PNG").next();
-            try { reader.setInput(input,true,true);img=reader.read(0); }
+            try { reader.setInput(input,true,true);return reader.read(0); }
             finally { reader.dispose(); }
-            if (img==null) throw new IOException("Invalid image");
-            levels=scale(img.getRGB(0,0,width,width,null,0,width),width);
-        } catch(IOException | RuntimeException e) { levels=null; }
-        images.put(name,levels);
-        return levels;
+        } catch(IOException | RuntimeException e) { return null; }
     }
 
     private static int[][] scale(int[] raw,int width) {
@@ -131,9 +164,9 @@ final class BlockTextures {
         return levels;
     }
 
-    record Face(int[][] levels,boolean tint,byte[] heights,int weight,int[][] vineSprite) {
+    record Face(int[][] levels,boolean tint,byte[] heights,int weight,int[][] vineSprite,int[][] tintedPart) {
         Face(int[][] levels,boolean tint,byte[] heights,int weight) {
-            this(levels,tint,heights,weight,null);
+            this(levels,tint,heights,weight,null,null);
         }
         int pixel(int q,int u,int v) {
             return levels[Integer.numberOfTrailingZeros(q)][v*q+u];
@@ -165,7 +198,7 @@ final class BlockTextures {
         return id.startsWith("minecraft:") && (id.equals("minecraft:candle") || id.endsWith("_candle"));
     }
 
-    private List<Face> resolve(String state) {
+    List<Face> resolve(String state) {
         // A v0.6.0 survey lacks the count. Show one until the chunk is re-sampled.
         if (legacyCandle(state)) state+=",candles=1";
         String[] values=state.split(",");
@@ -184,6 +217,8 @@ final class BlockTextures {
             props.putIfAbsent("flower_amount","1");
             props.putIfAbsent("facing","north");
         }
+        if((id.equals("minecraft:light") || id.equals("minecraft:barrier"))
+                && "true".equals(props.get("waterlogged")))return resolve("minecraft:water,level=0");
         var block=json("blockstates",id);
         JsonElement choice=null;
         for(var entry:object(block,"variants").entrySet()) {
@@ -204,7 +239,8 @@ final class BlockTextures {
                 if(parts.size()==32)break;
             }
             if (parts.isEmpty() && id.endsWith("_wall")) {
-                // A disconnected wall with up=false has no visible geometry.
+                // With no post or side, only the fluid in the block is visible.
+                if ("true".equals(props.get("waterlogged"))) return resolve("minecraft:water,level=0");
                 list.add(new Face(scale(new int[256],16),false,new byte[256],1));
             } else add(list,id,props,parts,1);
         } else {
@@ -239,6 +275,7 @@ final class BlockTextures {
     }
 
     private static String dereference(Map<String,String> textures,String ref) {
+        if(!ref.startsWith("#") && textures.containsKey(ref))ref="#"+ref;
         for(int i=0;i<12 && ref.startsWith("#");i++)ref=textures.getOrDefault(ref.substring(1),"");
         return ref;
     }
@@ -259,12 +296,20 @@ final class BlockTextures {
             }
         }
         if(!baked.drawn)return;
-        // Coordinate-seeded quarter turns break repeating crop patterns, even after a restart.
-        int versions=baked.plant ? 4 : 1;
-        for(int i=0;i<versions;i++) {
-            if(i!=0)baked.rotateCrown();
-            list.add(new Face(scale(baked.pixels,16),baked.tinted,baked.heights(),weight,baked.vineSprite));
+        if(id.equals("minecraft:redstone_wire")) {
+            float power=Math.clamp(Integer.parseInt(props.getOrDefault("power","0")),0,15)/15f;
+            int red=(int)(255*(power>0 ? .4f+.6f*power : .3f));
+            int green=(int)(255*Math.max(0,.7f*power*power-.5f));
+            int blue=(int)(255*Math.max(0,.6f*power*power-.7f));
+            baked.colorize(red<<16|green<<8|blue);
+        } else if(id.equals("minecraft:pumpkin_stem") || id.equals("minecraft:melon_stem")
+                || id.equals("minecraft:attached_pumpkin_stem") || id.equals("minecraft:attached_melon_stem")) {
+            int age=Math.clamp(Integer.parseInt(props.getOrDefault("age","7")),0,7);
+            baked.colorize((32*age)<<16|(255-8*age)<<8|4*age);
         }
+        var mask=baked.tintedPixels();
+        list.add(new Face(scale(baked.pixels,16),mask!=null,baked.heights(),weight,baked.vineSprite,
+                mask==null || mask==baked.pixels ? null : scale(mask,16)));
     }
 
     private Face project(TopModel baked,String id,Map<String,String> props,JsonObject variant,int weight) {
@@ -285,7 +330,8 @@ final class BlockTextures {
         }
         int pitch=turns(variant,"x"),yaw=turns(variant,"y");
         boolean lock=variant.has("uvlock") && variant.get("uvlock").getAsBoolean();
-        boolean plantTint=false;
+        boolean plantTint=false,particleTint=false;
+        String plantRef=null;
         // Vanilla bamboo crowns are a second multipart model with two
         // perpendicular upright planes. Retain their sprite even when the
         // stalk has already painted its cap. Honor custom top geometry first.
@@ -306,7 +352,14 @@ final class BlockTextures {
             for(var entry:faces.entrySet()) {
                 var face=entry.getValue().getAsJsonObject();
                 boolean tint=number(face,"tintindex",-1)>=0;
-                plantTint|=tint;
+                if(id.equals("minecraft:lava_cauldron") || id.equals("minecraft:powder_snow_cauldron"))tint=false;
+                particleTint|=tint;
+                String binding=str(face,"texture");
+                if(binding.equals("#cross") || binding.equals("#crop") || binding.equals("#plant")
+                        || id.startsWith("minecraft:potted_") && (binding.equals("#sapling") || binding.equals("#leaf"))) {
+                    plantRef=dereference(textures,binding);
+                    plantTint=tint;
+                }
                 if (bamboo && entry.getKey().equals("north")) {
                     int[][] sprite=image(path("textures",dereference(textures,str(face,"texture"))));
                     if (sprite!=null) bambooLeaves=sprite[4];
@@ -324,14 +377,39 @@ final class BlockTextures {
             }
         }
         if (bamboo && bambooLeaves!=null) baked.bambooCrown(bambooLeaves);
+        // A pot already has upward-facing clay and soil. Its plant still
+        // needs the crossed, edge-on part of the model above those surfaces.
+        boolean potted=id.startsWith("minecraft:potted_");
+        if(plantRef!=null && pitch==0 && (potted || !baked.drawn)) {
+            int[][] sprite=image(path("textures",plantRef));
+            if(sprite!=null) {
+                boolean tint=tinted(plantRef,plantTint);
+                if(textures.containsKey("crop")) {
+                    int age=Integer.parseInt(props.getOrDefault("age","-1"));
+                    baked.crop(sprite[4],tint,age,id.endsWith("beetroots") || id.endsWith("nether_wart")?3:7);
+                } else baked.sprite(sprite[4],tint,potted ? 10 : 16,yaw);
+            }
+        }
+        if(!baked.drawn && id.endsWith("_chain") && "y".equals(props.get("axis")) && textures.containsKey("texture")) {
+            int[][] chain=image(path("textures",dereference(textures,"#texture")));
+            if(chain!=null)for(int x=0;x<6;x++)for(int z=0;z<16;z++) {
+                int pixel=chain[4][z*16+x];
+                if((pixel>>>24)==0)continue;
+                baked.plot(x<3?6+x:8, x<3?8:6+x-3,16-z,pixel,false,0);
+                break;
+            }
+        }
         if(baked.drawn)return null;
+        if(elements==null && EntityTops.draw(baked,id,props,this::sheet))return null;
         boolean water=id.equals("minecraft:water") || id.equals("minecraft:bubble_column");
         boolean horizontal=Set.of("x","z").contains(props.getOrDefault("axis","y"));
         String fallback=water?"block/water_still":id.equals("minecraft:lava")?"block/lava_still":horizontal?base:base+"_top";
         var refs=new ArrayList<String>();
         boolean ladder=id.equals("minecraft:ladder");
+        if(id.equals("minecraft:end_portal") || id.equals("minecraft:end_gateway"))
+            refs.add("entity/end_portal/end_portal");
         if (ladder && textures.containsKey("texture")) refs.add(dereference(textures,textures.get("texture")));
-        for(String option:List.of("up","top","end","all","cross","crop","particle","side"))
+        for(String option:List.of("up","top","end","all","cross","crop","upperstem","stem","texture","side","particle"))
             if(textures.containsKey(option))refs.add(dereference(textures,textures.get(option)));
         refs.add(fallback);refs.add(base);
         for(String ref:refs) {
@@ -351,12 +429,12 @@ final class BlockTextures {
                 baked.portal(img[4],"x".equals(props.get("axis")));
                 return null;
             }
-            boolean crop=textures.containsKey("crop") || Terrain.material(id.substring(id.indexOf(':')+1))==13;
-            boolean tint=tinted(ref,plantTint);
-            if(crop || textures.containsKey("cross")) {
-                int age=Integer.parseInt(props.getOrDefault("age","-1"));
-                baked.plant(img[4],crop,tint,age,id.endsWith("beetroots") || id.endsWith("nether_wart")?3:7);
-                return null;
+            boolean tint=tinted(ref,particleTint);
+            if(!water && !id.equals("minecraft:lava") && Arrays.stream(img[4]).anyMatch(c->(c>>>24)==0)) {
+                // A cutout sprite still needs a silhouette for shadows and to
+                // let the floor set the surrounding terrain's slope.
+                baked.sprite(img[4],tint,16,lock ? 0 : yaw);
+                if(baked.drawn)return null;
             }
             return new Face(img,water || tint,null,weight);
         }

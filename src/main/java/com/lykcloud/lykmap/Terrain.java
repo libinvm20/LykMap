@@ -14,7 +14,7 @@ import net.minecraft.world.level.material.MapColor;
 /** Live chunks stay on the server thread. The tile worker only sees detached saved sections. */
 final class Terrain {
     // Canonical immutable block states are shared by live and detached chunks.
-    private record Appearance(byte kind, String key, boolean partial) {}
+    record Appearance(byte kind, String key, boolean partial) {}
     private static final ConcurrentHashMap<BlockState,Appearance> APPEARANCES = new ConcurrentHashMap<>();
 
     static boolean verticalPlant(String key) {
@@ -38,7 +38,7 @@ final class Terrain {
         return p.getName(state.getValue(p));
     }
 
-    private static Appearance describe(BlockState state) {
+    static Appearance describe(BlockState state) {
         var id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
         var key = new StringBuilder(id.toString());
         // Pack variants and multipart rules can use any state property (for example,
@@ -53,10 +53,21 @@ final class Terrain {
         return new Appearance(kind,name.length() <= SurfaceTile.MAX_STATE ? name : null,partial(path,kind));
     }
 
+    // These old records used an opaque particle or lacked the plant tint.
+    static boolean needsPlantOrFloor(String key) {
+        if (key==null || !key.startsWith("minecraft:"))return false;
+        return key.startsWith("minecraft:water_cauldron") || key.contains("copper_golem_statue")
+                || key.startsWith("minecraft:potted_fern") || key.startsWith("minecraft:decorated_pot")
+                || key.startsWith("minecraft:chest,") || key.equals("minecraft:chest")
+                || key.contains("_chest,") || key.endsWith("_chest")
+                || key.contains("_banner,") || key.endsWith("_banner");
+    }
+
     // Only sample through visible gaps. Stop at roofs, opaque floors and leaf canopies.
     private static boolean partial(String path, int kind) {
         if (kind==3 || kind==13 || kind==20 || kind==22 || path.contains("glass")) return true;
-        if (path.endsWith("_fence") || path.endsWith("_fence_gate") || path.endsWith("_wall")
+        if (path.endsWith("copper_golem_statue") || path.equals("chest") || path.endsWith("_chest") || path.endsWith("_banner") || path.equals("decorated_pot")
+                || path.endsWith("_fence") || path.endsWith("_fence_gate") || path.endsWith("_wall")
                 || path.endsWith("_door") || path.endsWith("_trapdoor") || path.endsWith("_torch")
                 || path.endsWith("_candle") || path.endsWith("_chain") || path.endsWith("_bars")
                 || path.endsWith("_rail") || path.endsWith("_sapling") || path.endsWith("_rod")
@@ -178,7 +189,7 @@ final class Terrain {
                 // One water layer represents the whole column, down to a shallow bed.
                 if (count>0 && appearance.kind==3 && surfaces[count-1].kind==3) continue;
                 int rgb = map==MapColor.NONE ? 0xadc8cd : map.col;
-                if (appearance.kind==22 || map == MapColor.GRASS || map == MapColor.PLANT || map == MapColor.WATER) {
+                if (state.is(Blocks.POTTED_FERN) || appearance.kind==22 || map == MapColor.GRASS || map == MapColor.PLANT || map == MapColor.WATER) {
                     var holder = chunk.getBiome(x,y,z);
                     Biome biome = holder.value();
                     if (map == MapColor.WATER) {
@@ -192,12 +203,13 @@ final class Terrain {
                         rgb = appearance.kind==22
                                 ? biome.getSpecialEffects().dryFoliageColorOverride().orElse(palette.dry())
                                 : vegetation(biome, palette, map == MapColor.GRASS ||
-                                        (appearance.kind==1 && !state.is(Blocks.VINE)), x, z);
+                                        state.is(Blocks.POTTED_FERN) || (appearance.kind==1 && !state.is(Blocks.VINE)), x, z);
                     }
                 }
                 // Species with fixed colors are independent of grass tint.
                 var block = state.getBlock();
-                if (block == Blocks.DIRT_PATH) rgb = 0xb89a61;
+                if (block == Blocks.WATER_CAULDRON) rgb=chunk.getBiome(x,y,z).value().getWaterColor();
+                else if (block == Blocks.DIRT_PATH) rgb = 0xb89a61;
                 else if (block == Blocks.FARMLAND) rgb = 0x795032;
                 else if (block == Blocks.WHEAT) rgb = 0xc8af46;
                 else if (block == Blocks.LAVA) rgb = 0xff6616;

@@ -113,7 +113,7 @@ Use square PNG files up to 2,048 pixels per side and 1 MiB each. Place them in t
 
 First, open **Map layers**, turn on **Terrain detail** and zoom in. Then run `/lykmap status`.
 
-**Bright green squares around trees?** Stop the server, replace the old LykMap JAR with [0.6.4 or later](https://github.com/libinvm20/LykMap/releases/latest) and restart. Keep your saved map and `upgradeTiles=true`. Zoom in on the affected trees. You may briefly see a vine texture while LykMap reads the ground beneath it. The map can refresh with nobody online. If the ground still looks wrong, visit the area and run `/lykmap radiusrender 100`.
+**Round sugar cane, plank-colored chests or bright green jungle squares?** Stop the server, replace the old LykMap JAR with [0.6.5 or later](https://github.com/libinvm20/LykMap/releases/latest) and restart. Keep your saved map and `upgradeTiles=true`. Enable **Terrain detail** and zoom in on the affected area. Sugar cane should show separate stalks with the ground visible between them. You may briefly see a vine texture while LykMap reads the ground beneath it. The map can refresh with nobody online. If the ground still looks wrong, visit the area and run `/lykmap radiusrender 100`.
 
 | Status | What to do |
 | --- | --- |
@@ -124,7 +124,7 @@ First, open **Map layers**, turn on **Terrain detail** and zoom in. Then run `/l
 
 **Install the default pack manually.** Download the [Minecraft 26.4.1 template ZIP](https://mediafilez.forgecdn.net/files/10393/570/minecraft-default-resource-pack-template-original-26.4.1.zip). Put the original ZIP in `config/lykmap/` with its original filename, `minecraft-default-resource-pack-template-original-26.4.1.zip`. Leave `autoResourcePack=true` and `texturePack=default`, then reload. The server checks the file size and checksum.
 
-**Use your own pack.** Put a complete Java resource pack in `config/lykmap/`, for example `config/lykmap/campfire.zip`. Set `texturePack=campfire.zip` and reload. A named ZIP works with automatic downloads disabled. You can switch packs without scanning the world again. See the [supported pack format](development.md#resource-packs).
+**Use your own pack.** Put your Java resource pack in `config/lykmap/`, for example `config/lykmap/campfire.zip`. Set `texturePack=campfire.zip` and reload. Leave `autoResourcePack=true` to fill in missing files from the verified default pack. With `autoResourcePack=false`, LykMap uses only the named ZIP, so provide a complete pack. If the template cannot load, LykMap logs a warning and tries the named ZIP alone. You can switch packs without scanning the world again. See the [supported pack format](development.md#resource-packs).
 
 The server sends finished map images to each browser. It uses one pack for everyone. Some blocks, particularly animated textures and special models, look different from the game.
 
@@ -146,7 +146,7 @@ The table shows the defaults for a new installation. Existing files keep their v
 | `showHeldItem` | `false` | Show the item in the player’s main hand. |
 | `renderMode` | `server` | Use `overview` for a simpler map with one pixel per block. |
 | `texturePack` | `default` | Choose a local ZIP by filename. |
-| `autoResourcePack` | `true` | Use `false` to disable the default pack. You can still use a named ZIP. |
+| `autoResourcePack` | `true` | Allow automatic downloads and let a named pack inherit default textures. Set to `false` for a standalone named ZIP or an already cached default ZIP. |
 | `pixelsPerBlock` | `16` | Choose 1, 2, 4, 8 or 16. A value of 1 turns off close-up detail. |
 | `generateZoomLevels` | `true` | Use `false` to skip intermediate detail levels. |
 | `biomeTint` | `true` | Adjust colors to the local biome. |

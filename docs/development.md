@@ -16,6 +16,10 @@ The installable file is `build/libs/lykmap-<version>.jar`. The `-sources.jar` co
 
 The [JUnit tests](../src/test/java/com/lykcloud/lykmap) cover configuration, privacy defaults, chunk selection, model rendering, cache recovery, older map upgrades, HTTP routes and live updates. The renderer tests use generated textures, so the suite runs without a game world or a downloaded pack.
 
+### Check the default textures
+
+Run `./gradlew checkPack -Ppack=/path/to/minecraft-default-resource-pack-template-original-26.4.1.zip` with the [original template](server-guide.md#fix-missing-textures). The optional task verifies the ZIP checksum, starts the vanilla block registry without a world and checks that every visible state resolves to a nonempty image at 16 pixels per block. It skips air, structure voids, dry invisible light and barrier blocks, and dry walls with no post or sides. The check detects missing images. Use the web map to inspect shapes, colors and placement.
+
 ### Check the website
 
 - Run `python tools/preview.py` to build the offline preview. It uses synthetic terrain and simulated players.
@@ -47,7 +51,9 @@ At close zoom the renderer projects the model from above, using face texture coo
 
 - Fences, panes and walls use their actual connections. A standard lantern covers 6 × 6 pixels with a 4 × 4 cap at maximum detail.
 - Leaf litter, wildflowers, petals and candles use their amount and other block properties. At overview scale, ground cover blends with the floor. Close views use the model’s transparency.
-- Vertical ladders, vines and lichen appear along their supporting edges. When a saved column ends in a vine with no recorded floor, its pack sprite fills the gaps as a temporary preview. The preview adds no shadow geometry. A fresh sample replaces it with the actual surface below. Crops use overhead clusters that grow with the crop stage.
+- Vertical ladders, vines and lichen appear along their supporting edges. When a saved column ends in a vine with no recorded floor, its pack sprite fills the gaps as a temporary preview. The preview adds no shadow geometry. A fresh sample replaces it with the actual surface below. Crops use the stage texture in overhead clusters at the intersections of the crop planes.
+- Sugar cane, flowers and other crossed plants use the pack sprite as a flat symbol. The renderer preserves transparent gaps over the sampled ground. Only the tinted part of a mixed model, such as a fern in a clay pot, takes the biome color.
+- Chests, shulker boxes and several other special blocks use static top views from entity texture sheets. Heads use standard skins and banners use the base dye. The renderer does not read player profiles, banner patterns or inventories.
 - Bamboo uses the pack’s small or large leaf sprite around the stalk tip. Transparent pixels show the sampled terrain below.
 - Animated textures use their first square frame. Block entities, custom model loaders, geometry extending outside a block and complex multipart models can differ from the in-game view.
 
@@ -55,7 +61,7 @@ At close zoom the renderer projects the model from above, using face texture coo
 
 The [default pack loader](../src/main/java/com/lykcloud/lykmap/DefaultPack.java) checks a fixed file size and SHA-256 checksum. No Minecraft pack artwork is bundled with the mod. See [pack installation](server-guide.md#fix-missing-textures) for the download and custom ZIP instructions.
 
-A custom ZIP can have one wrapper folder above `assets/<namespace>/`. LykMap reads `blockstates/`, `models/block/` and `textures/block/`. Missing textures fall back to sampled colors. If a pack fails to load, the overview remains available.
+A custom ZIP can have one wrapper folder above `assets/<namespace>/`. LykMap reads `blockstates/`, `models/block/`, `textures/block/` and selected `textures/entity/` sheets. With automatic downloads enabled, the named ZIP overrides individual assets in the verified template. Both packs contribute to the cache key. Archive limits apply to each ZIP. Missing textures fall back to sampled colors. If a pack fails to load, the overview remains available.
 
 | Limit | Maximum |
 | --- | --- |
@@ -65,6 +71,7 @@ A custom ZIP can have one wrapper folder above `assets/<namespace>/`. LykMap rea
 | Each model or block state JSON | 128 KiB |
 | Each other file | 2 MiB |
 | Block texture width | 512 pixels |
+| Entity sheet | 512 × 512 pixels |
 
 ## Saved map data
 
@@ -76,9 +83,9 @@ Each overview PNG has one pixel per block. The server strips the following priva
 | --- | --- | --- |
 | `lyMD` | 1 | One material byte and two height bytes per column, in three compressed planes. |
 | `lyBS` | 1 | Two index planes and a UTF-8 palette of up to 2,047 block states. Index zero means missing state data. |
-| `lyLS` | 3 | Sparse lower surfaces, original surface tints and flags for chunks that still need upgrading. |
+| `lyLS` | 4 | Sparse lower surfaces, original surface tints and flags for chunks that still need upgrading. |
 
-Block IDs and properties are limited to 192 characters per state. The sampler excludes inventories, sign text and block entity data. For version 2 records, only chunks containing exposed bamboo, vines or sugar cane receive new refresh flags. Version 1 records still require a full refresh of mapped chunks. Keep a compatible backup if you plan to downgrade.
+Block IDs and properties are limited to 192 characters per state. The sampler excludes inventories, sign text and block entity data. Version 4 flags older version 2 and 3 chunks containing exposed sugar cane, newly transparent models or changed tints. Version 2 records also need new samples for exposed bamboo and vines. Version 1 records still require a full refresh of mapped chunks. Keep a compatible backup if you plan to downgrade.
 
 ## Performance and HTTP
 

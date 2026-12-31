@@ -43,3 +43,17 @@ test {
     systemProperty 'java.awt.headless', 'true'
     testLogging { showStandardStreams = true }
 }
+
+tasks.register('checkPack', JavaExec) {
+    group = 'verification'
+    description = 'Check visible vanilla block states with the 26.4.1 template supplied via -Ppack'
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.lykcloud.lykmap.PackAudit'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+    maxHeapSize = '768m'
+    systemProperty 'java.awt.headless', 'true'
+    args file(providers.gradleProperty('pack').getOrElse('config/lykmap/minecraft-default-resource-pack-template-original-26.4.1.zip')).absolutePath
+    workingDir layout.buildDirectory.dir('pack-audit').get().asFile
+    doFirst { workingDir.mkdirs() }
+}

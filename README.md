@@ -65,7 +65,7 @@ Type `/lykmap url` in Minecraft chat or ask the server owner for the map link. I
 You need a **dedicated Minecraft Java 26.4.1 server** running **Java 25**. LykMap was tested with [Fabric Loader 0.20.1](https://fabricmc.net/use/server/) and [Fabric API 0.170.1+26.4.1](https://modrinth.com/mod/fabric-api).
 
 1. Stop the Minecraft server and back up your world.
-2. Open the [latest release](https://github.com/libinvm20/LykMap/releases/latest). Under **Assets**, download the file ending in **`.jar`**, for example `lykmap-0.6.4.jar`. Skip the checksum and source code files.
+2. Open the [latest release](https://github.com/libinvm20/LykMap/releases/latest). Under **Assets**, download the file ending in **`.jar`**, for example `lykmap-0.6.5.jar`. Skip the checksum and source code files.
 3. Put the LykMap JAR and the matching Fabric API JAR in the server’s `mods/` folder. Keep one copy of each.
 4. Start the server. In the **server console**, type `lykmap status`. Look for `live`. The first texture download may take a little longer.
 5. Join the game and walk around. LykMap draws the areas you visit.
@@ -112,7 +112,7 @@ Open `config/lykmap.properties` in your server folder. Change `title=Campfire SM
 | --- | --- |
 | The page won’t open | Run `lykmap status` in the console. If it says `stopped`, run `lykmap start`. For a hosted server, [check remote access](docs/server-guide.md#open-the-map-from-another-device). |
 | The map is blank | Join the correct world, stand near a build and run `/lykmap radiusrender 100`. Select the same dimension on the map. |
-| Blocks look flat or outdated | Open **Map layers → Terrain detail** and zoom in. Check for `textures ready` with `/lykmap status`. [Fix missing textures](docs/server-guide.md#fix-missing-textures) |
+| Sugar cane looks round, chests look like planks or blocks look flat | Open **Map layers → Terrain detail** and zoom in. Check for `textures ready` with `/lykmap status`. [Fix missing textures](docs/server-guide.md#fix-missing-textures) |
 | The player list is empty | Locations are hidden by default. [Choose what to share](docs/server-guide.md#choose-what-players-can-see). |
 | Rendering stopped | If the status is `paused`, run `/lykmap resume`. If it’s `throttled`, rendering resumes as the server catches up. |
 

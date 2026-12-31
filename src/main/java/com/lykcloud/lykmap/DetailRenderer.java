@@ -215,9 +215,19 @@ final class DetailRenderer {
                     // average sprite color washed out grass and blew out leaf highlights.
                     double divisor=water?177:255;
                     boolean tint=face!=null && face.tint();
-                    r+=((pixel>>16)&255)*weight*(tint?br/divisor:1);
-                    g+=((pixel>>8)&255)*weight*(tint?bg/divisor:1);
-                    b+=(pixel&255)*weight*(tint?bb/divisor:1);
+                    if(tint && face.tintedPart()!=null && (pixel>>>24)>0) {
+                        // Preserve untinted pixels (e.g. terracotta around a potted
+                        // fern), including mip cells containing both materials.
+                        int part=face.tintedPart()[Integer.numberOfTrailingZeros(q)][v*q+u];
+                        double fraction=(part>>>24)/(double)(pixel>>>24);
+                        r+=weight*(((pixel>>16)&255)+((part>>16)&255)*fraction*(br/divisor-1));
+                        g+=weight*(((pixel>>8)&255)+((part>>8)&255)*fraction*(bg/divisor-1));
+                        b+=weight*((pixel&255)+(part&255)*fraction*(bb/divisor-1));
+                    } else {
+                        r+=((pixel>>16)&255)*weight*(tint?br/divisor:1);
+                        g+=((pixel>>8)&255)*weight*(tint?bg/divisor:1);
+                        b+=(pixel&255)*weight*(tint?bb/divisor:1);
+                    }
                     remaining*=1-alpha;
                     if(p.below==null && remaining>0) {
                         // Unavailable lower layers on old surveys must not paint yellow wheat squares.
