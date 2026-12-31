@@ -18,7 +18,11 @@ final class TileStore implements AutoCloseable {
         String id() { return dimension + "/" + x + "/" + z; }
         Path path(Path root) { return root.resolve(dimension).resolve(x + "_" + z + ".png"); }
     }
-    record Sample(String dimension, int cx, int cz, int[] colors, short[] heights, byte[] materials, String[] states) {
+    record Sample(String dimension, int cx, int cz, int[] colors, short[] heights, byte[] materials, String[] states,
+                  ColumnLayers.Layer[] below) {
+        Sample(String dimension,int cx,int cz,int[] colors,short[] heights,byte[] materials,String[] states) {
+            this(dimension,cx,cz,colors,heights,materials,states,null);
+        }
         Key tile() { return new Key(dimension, Math.floorDiv(cx,16), Math.floorDiv(cz,16)); }
     }
     record Upgrade(Key tile, int[] chunks) {}
@@ -197,9 +201,15 @@ final class TileStore implements AutoCloseable {
         Key key = sample.tile();
         SurfaceTile image = surface(key,true);
         int ox = Math.floorMod(sample.cx(),16)*16, oz = Math.floorMod(sample.cz(),16)*16;
+        int slot=oz+(ox>>4);
+        if (image.layers.legacy.get(slot)) {
+            image.layers.legacy.clear(slot);
+            dirty.add(key);
+        }
         for (int i=0; i<256; i++) {
             int x = ox + i%16, z = oz + i/16;
-            if (image.set(x,z,shade(sample,i),sample.materials[i],sample.heights[i],sample.states[i])) dirty.add(key);
+            boolean changed=image.set(x,z,shade(sample,i),sample.materials[i],sample.heights[i],sample.states[i]);
+            if (image.layers.set(z*SIZE+x, sample.below==null ? null : sample.below[i]) || changed) dirty.add(key);
         }
     }
 

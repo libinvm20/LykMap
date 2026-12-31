@@ -1,0 +1,132 @@
+package com.lykcloud.lykmap;
+
+import java.awt.image.BufferedImage;
+import java.io.*;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import java.util.zip.*;
+import javax.imageio.ImageIO;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import static org.junit.jupiter.api.Assertions.*;
+
+class ModelRenderTest {
+    @TempDir Path root;
+
+    private static void json(ZipOutputStream out,String file,String value) throws IOException {
+        out.putNextEntry(new ZipEntry("assets/test/"+file+".json"));
+        out.write(value.getBytes(StandardCharsets.UTF_8));
+        out.closeEntry();
+    }
+
+    private static BlockTextures pack() throws Exception {
+        var bytes=new ByteArrayOutputStream();
+        try(var zip=new ZipOutputStream(bytes)) {
+            json(zip,"models/block/light","""
+                {"textures":{"lamp":{"sprite":"test:block/sample"}},"elements":[
+                  {"from":[5,0,5],"to":[11,7,11],"faces":{"up":{"texture":"#lamp","uv":[0,9,6,15]}}},
+                  {"from":[6,7,6],"to":[10,9,10],"faces":{"up":{"texture":"#lamp","uv":[1,1,5,5]}}}
+                ]}
+                """);
+            json(zip,"blockstates/fence","""
+                {"multipart":[{"apply":{"model":"test:block/post"}},
+                  {"when":{"north":"true"},"apply":{"model":"test:block/rail"}},
+                  {"when":{"east":"true"},"apply":{"model":"test:block/rail","y":90,"uvlock":true}},
+                  {"when":{"south":"true"},"apply":{"model":"test:block/rail","y":180}},
+                  {"when":{"west":"true"},"apply":{"model":"test:block/rail","y":270}}]}
+                """);
+            json(zip,"models/block/post","""
+                {"elements":[{"from":[6,0,6],"to":[10,16,10],"faces":{"up":{"texture":"test:block/sample"}}}]}
+                """);
+            json(zip,"models/block/rail","""
+                {"elements":[{"from":[7,11,0],"to":[9,14,9],"faces":{"up":{"texture":"test:block/sample"}}}]}
+                """);
+            json(zip,"models/block/wheat","""
+                {"textures":{"crop":"test:block/sample"},"elements":[
+                  {"from":[0,-1,4],"to":[16,15,4],"faces":{"north":{"texture":"#crop"}}}]}
+                """);
+            var img=new BufferedImage(16,16,BufferedImage.TYPE_INT_ARGB);
+            for(int z=0;z<16;z++)for(int x=0;x<16;x++)img.setRGB(x,z,0xff000033|(x<<16)|(z<<8));
+            zip.putNextEntry(new ZipEntry("assets/test/textures/block/sample.png"));
+            ImageIO.write(img,"png",zip);
+            zip.closeEntry();
+        }
+        return new BlockTextures(bytes.toByteArray());
+    }
+
+    private static long count(BlockTextures.Face face) {
+        return Arrays.stream(face.levels()[4]).filter(c->c>>>24!=0).count();
+    }
+
+    @Test void uvDepthAndDirectionalConnections() throws Exception {
+        var pack=pack();
+        var lamp=pack.face("test:light",21,0);
+        assertEquals(36,count(lamp));
+        assertEquals(0xff000933,lamp.pixel(16,5,5));
+        assertEquals(0xff010133,lamp.pixel(16,6,6));
+        assertEquals(9,lamp.height(6,6));
+        assertEquals(0,lamp.height(0,0));
+        assertEquals(16,count(pack.face("test:fence",6,0)));
+        for(int mask=0;mask<16;mask++) {
+            String state="test:fence,north="+((mask&1)!=0)+",east="+((mask&2)!=0)
+                    +",south="+((mask&4)!=0)+",west="+((mask&8)!=0);
+            var face=pack.face(state,6,1);
+            assertEquals(16+12*Integer.bitCount(mask),count(face));
+            assertEquals((mask&1)!=0,face.height(7,0)>0);
+            assertEquals((mask&2)!=0,face.height(15,8)>0);
+            assertEquals((mask&4)!=0,face.height(8,15)>0);
+            assertEquals((mask&8)!=0,face.height(0,7)>0);
+            assertEquals(16,face.height(7,7));
+        }
+        long previous=0;
+        for(int stage=0;stage<8;stage++) {
+            long area=count(pack.face("test:wheat,age="+stage,13,0));
+            assertTrue(area>previous && area<256,"stage "+stage);
+            previous=area;
+        }
+    }
+
+    private static DetailRenderer render(SurfaceTile tile,BlockTextures textures) throws IOException {
+        var options=new Settings.Render("default",16,true,50,true,false,false,true);
+        return new DetailRenderer(new DetailRenderer.Key("overworld",16,0,0),
+                k->k.x()==0 && k.z()==0?tile:null,textures,options);
+    }
+
+    @Test void layeredPixelsPersistAndInvalidate() throws Exception {
+        var textures=pack();
+        var file=root.resolve("data.png");
+        var tile=new SurfaceTile(file);
+        tile.set(0,0,0xffdddddd,(byte)21,(short)66,"test:light");
+        var soil=new ColumnLayers.Layer("test:soil",0xff554422,14,2,null);
+        var fence=new ColumnLayers.Layer("test:fence,north=true",0xff553300,6,1,soil);
+        tile.layers.set(0,fence);
+        var before=render(tile,textures);
+        var image=ImageIO.read(new ByteArrayInputStream(before.png()));
+        assertEquals(0xff010133,image.getRGB(6,6));
+        assertEquals(0xff070133,image.getRGB(7,1));
+        assertEquals(0xff554422,image.getRGB(0,0));
+        tile.save(file);
+        var restored=new SurfaceTile(file);
+        assertEquals(fence,restored.layers.get(0));
+        assertArrayEquals(new int[0],restored.missing(0));
+        assertEquals(before.filename,render(restored,textures).filename);
+        restored.layers.set(0,null);
+        assertNotEquals(before.filename,render(restored,textures).filename);
+        byte[] png=Files.readAllBytes(file);
+        assertFalse(new String(SurfaceTile.overview(file),StandardCharsets.ISO_8859_1).contains("lyLS"));
+        // Simulate a v0.5 surface that already has state IDs but no lower layers.
+        int at=33;
+        while(ByteBuffer.wrap(png).getInt(at+4)!=ColumnLayers.TAG)
+            at+=12+ByteBuffer.wrap(png).getInt(at);
+        int after=at+12+ByteBuffer.wrap(png).getInt(at);
+        try(var out=Files.newOutputStream(file)) {
+            out.write(png,0,at);out.write(png,after,png.length-after);
+        }
+        assertArrayEquals(new int[]{0},new SurfaceTile(file).missing(0));
+        png[at+10]^=1;
+        Files.write(file,png);
+        assertThrows(IOException.class,()->new SurfaceTile(file));
+    }
+}

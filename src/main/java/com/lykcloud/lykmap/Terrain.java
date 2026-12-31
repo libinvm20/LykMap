@@ -14,7 +14,7 @@ import net.minecraft.world.level.material.MapColor;
 /** Live chunks stay on the server thread. The tile worker only sees detached saved sections. */
 final class Terrain {
     // Canonical immutable block states are shared by live and detached chunks.
-    private record Appearance(byte kind, String key) {}
+    private record Appearance(byte kind, String key, boolean partial) {}
     private static final ConcurrentHashMap<BlockState,Appearance> APPEARANCES = new ConcurrentHashMap<>();
 
     private static <T extends Comparable<T>> String property(BlockState state, Property<T> p) {
@@ -27,14 +27,38 @@ final class Terrain {
         // Only appearance properties needed by top-face models. Never serialize block entities.
         for (var p : state.getProperties()) {
             switch (p.getName()) {
-                case "axis", "facing", "rotation", "half", "shape", "type", "age", "stage", "part",
+                case "north", "east", "south", "west", "up", "down", "axis", "facing", "rotation", "half", "shape", "type", "age", "stage", "part",
                         "snowy", "moisture", "lit", "open", "orientation", "layers", "hinge",
                         "attachment", "vertical_direction", "tilt", "face", "hanging", "leaves" ->
                     key.append(',').append(p.getName()).append('=').append(property(state,p));
             }
         }
         String name = key.length() <= 128 ? key.toString() : id.toString();
-        return new Appearance(material(id.getPath()),name.length() <= 128 ? name : null);
+        String path=id.getPath();
+        byte kind=material(path);
+        return new Appearance(kind,name.length() <= 128 ? name : null,partial(path,kind));
+    }
+
+    // Only sample through visible gaps. Stop at roofs, opaque floors and leaf canopies.
+    private static boolean partial(String path, int kind) {
+        if (kind==3 || kind==13 || kind==20 || path.contains("glass")) return true;
+        if (path.endsWith("_fence") || path.endsWith("_fence_gate") || path.endsWith("_wall")
+                || path.endsWith("_door") || path.endsWith("_trapdoor") || path.endsWith("_torch")
+                || path.endsWith("_candle") || path.endsWith("_chain") || path.endsWith("_bars")
+                || path.endsWith("_rail") || path.endsWith("_sapling") || path.endsWith("_rod")
+                || path.endsWith("_button") || path.endsWith("_pressure_plate") || path.endsWith("_sign")
+                || path.endsWith("_roots") || path.endsWith("_mushroom") || path.startsWith("potted_")
+                || path.endsWith("_lantern") && !path.equals("sea_lantern") && !path.equals("jack_o_lantern"))
+            return true;
+        return switch(path) {
+            case "lantern","chain","torch","candle","rail","ladder","flower_pot","scaffolding",
+                    "short_grass","tall_grass","fern","large_fern","bush","sweet_berry_bush","bamboo",
+                    "sugar_cane","seagrass","tall_seagrass","vine","dead_bush","lily_pad","lily_of_the_valley",
+                    "leaf_litter","firefly_bush","short_dry_grass","tall_dry_grass","wither_rose",
+                    "torchflower","pitcher_crop","torchflower_crop","cactus","pointed_dripstone",
+                    "lever","cobweb","redstone_wire","tripwire","lantern_hanging" -> true;
+            default -> false;
+        };
     }
 
     // Stable material IDs shared with the saved surfaces and BlockTextures. Zero is reserved for unsurveyed blocks.
@@ -87,6 +111,9 @@ final class Terrain {
         short[] heights = new short[256];
         byte[] materials = new byte[256];
         String[] states = new String[256];
+        ColumnLayers.Layer[] below = null;
+        Appearance[] surfaces = new Appearance[ColumnLayers.MAX_LAYERS];
+        int[] shades = new int[surfaces.length], levels = new int[surfaces.length];
         int min = chunk.getMinY();
         boolean nether = dimension.equals("nether");
         Biome last = null;
@@ -102,12 +129,19 @@ final class Terrain {
                 y = Math.min(y, 120);
                 while (y > min && !chunk.getBlockState(pos.set(x,y,z)).isAir()) y--;
             }
-            for (; y >= min; y--) {
+            int count=0;
+            for (; y >= min && (count==0 || levels[0]-y<=ColumnLayers.MAX_DEPTH); y--) {
                 var state = chunk.getBlockState(pos.set(x,y,z));
                 if (state.isAir()) continue;
                 MapColor map = state.getMapColor(chunk, pos);
-                if (map == MapColor.NONE) continue;
-                int rgb = map.col;
+                if (state != previous) {
+                    previous=state;
+                    appearance=APPEARANCES.computeIfAbsent(state,Terrain::describe);
+                }
+                if (map==MapColor.NONE && !appearance.partial) continue;
+                // One water layer represents the whole column, down to a shallow bed.
+                if (count>0 && appearance.kind==3 && surfaces[count-1].kind==3) continue;
+                int rgb = map==MapColor.NONE ? 0xadc8cd : map.col;
                 if (map == MapColor.GRASS || map == MapColor.PLANT || map == MapColor.WATER) {
                     var holder = chunk.getBiome(x,y,z);
                     Biome biome = holder.value();
@@ -124,12 +158,6 @@ final class Terrain {
                 }
                 // Species with fixed colors are independent of grass tint.
                 var block = state.getBlock();
-                if (state != previous) {
-                    previous = state;
-                    appearance = APPEARANCES.computeIfAbsent(state,Terrain::describe);
-                }
-                materials[i] = appearance.kind;
-                states[i] = appearance.key;
                 if (block == Blocks.DIRT_PATH) rgb = 0xb89a61;
                 else if (block == Blocks.FARMLAND) rgb = 0x795032;
                 else if (block == Blocks.WHEAT) rgb = 0xc8af46;
@@ -141,12 +169,25 @@ final class Terrain {
                 else if (block == Blocks.RED_POPLAR_LEAVES) rgb = 0xb24031;
                 else if (block == Blocks.ORANGE_POPLAR_LEAVES) rgb = 0xd67832;
                 else if (block == Blocks.YELLOW_POPLAR_LEAVES) rgb = 0xe7b842;
-                colors[i] = 0xff000000 | rgb;
-                heights[i] = (short)y;
-                break;
+                surfaces[count]=appearance;
+                shades[count]=0xff000000 | rgb;
+                levels[count++]=y;
+                if (!appearance.partial || count==surfaces.length) break;
+            }
+            if (count==0) continue;
+            colors[i]=shades[0];
+            heights[i]=(short)levels[0];
+            materials[i]=surfaces[0].kind;
+            states[i]=surfaces[0].key;
+            if (count>1) {
+                if (below==null) below=new ColumnLayers.Layer[256];
+                for (int j=count-1;j>0;j--) {
+                    Appearance a=surfaces[j];
+                    if (a.key!=null) below[i]=new ColumnLayers.Layer(a.key,shades[j],a.kind,levels[0]-levels[j],below[i]);
+                }
             }
         }
-        return new TileStore.Sample(dimension, cp.x(), cp.z(), colors, heights, materials, states);
+        return new TileStore.Sample(dimension, cp.x(), cp.z(), colors, heights, materials, states,below);
     }
 
     // Approximate vanilla climate tints without loading client textures on a dedicated server.

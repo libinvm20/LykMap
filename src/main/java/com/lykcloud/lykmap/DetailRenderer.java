@@ -24,6 +24,10 @@ final class DetailRenderer {
     private final int span, stride, x0, z0;
     private final int[] colors, heights, kinds;
     private final String[] states;
+    private final ColumnLayers.Layer[] lower;
+    private final Surface[] surfaces;
+    private final int[] ground,ceiling;
+    private record Surface(BlockTextures.Face face,int kind,int color,int y,Surface below) {}
     private final Settings.Render options;
     private final BlockTextures pack;
     final String filename;
@@ -34,6 +38,10 @@ final class DetailRenderer {
         span=key.span();stride=span+2*PAD;
         x0=key.x()*span;z0=key.z()*span;
         int n=stride*stride;
+        lower=new ColumnLayers.Layer[n];
+        surfaces=new Surface[n];
+        ground=new int[n];
+        ceiling=new int[n];
         colors=new int[n];heights=new int[n];kinds=new int[n];states=new String[n];
         java.util.Arrays.fill(heights,Integer.MIN_VALUE);
         // Hash the exact source columns and surrounding halo. Changing an unrelated chunk
@@ -41,7 +49,7 @@ final class DetailRenderer {
         MessageDigest digest;
         try { digest=MessageDigest.getInstance("SHA-256"); }
         catch(NoSuchAlgorithmException e) { throw new AssertionError(e); }
-        digest.update(("v1/"+pack.version+"/"+options+"/"+key).getBytes(StandardCharsets.UTF_8));
+        digest.update(("v3/"+pack.version+"/"+options+"/"+key).getBytes(StandardCharsets.UTF_8));
         for(int tz=(z0-PAD)>>8;tz<=(z0+span+PAD-1)>>8;tz++) {
             for(int tx=(x0-PAD)>>8;tx<=(x0+span+PAD-1)>>8;tx++) {
                 var tile=source.read(new TileStore.Key(key.world(),tx,tz));
@@ -59,12 +67,13 @@ final class DetailRenderer {
                             heights[i]=(short)((tile.data[j+SurfaceTile.N]&255)|(tile.data[j+2*SurfaceTile.N]<<8));
                         else kinds[i]=legacy(c);
                         states[i]=tile.states[j];
+                        lower[i]=tile.layers.get(j);
                     }
                 }
             }
         }
-        var bytes=new ByteArrayOutputStream(n*10);
-        try(var out=new DataOutputStream(bytes)) {
+        try(var out=new DataOutputStream(new BufferedOutputStream(
+                new DigestOutputStream(OutputStream.nullOutputStream(),digest)))) {
             String last=null;
             for(int i=0;i<n;i++) {
                 out.writeInt(colors[i]);out.writeInt(heights[i]);out.writeByte(kinds[i]);
@@ -72,9 +81,16 @@ final class DetailRenderer {
                 else if(states[i].equals(last))out.writeByte(1);
                 else {out.writeByte(2);out.writeUTF(states[i]);}
                 last=states[i];
+                for (var layer=lower[i];layer!=null;layer=layer.below()) {
+                    out.writeByte(layer.depth());
+                    out.writeInt(layer.color());
+                    out.writeByte(layer.kind());
+                    out.writeUTF(layer.state());
+                }
+                out.writeByte(0);
             }
         }
-        filename=HexFormat.of().formatHex(digest.digest(bytes.toByteArray()))+".png";
+        filename=HexFormat.of().formatHex(digest.digest())+".png";
     }
 
     private static int legacy(int c) {
@@ -92,48 +108,76 @@ final class DetailRenderer {
         n=(n^(n>>>15))*0x846ca68b;
         return n^(n>>>16);
     }
+    private Surface resolve(ColumnLayers.Layer layer,int y,int seed) {
+        if(layer==null)return null;
+        return new Surface(pack.face(layer.state(),layer.kind(),seed),layer.kind(),layer.color(),
+                y-layer.depth(),resolve(layer.below(),y,seed));
+    }
+
+    private void prepare() {
+        for(int i=0;i<colors.length;i++) {
+            ground[i]=heights[i];
+            if(colors[i]==0) {ceiling[i]=Integer.MIN_VALUE;continue;}
+            int seed=seed(x0+i%stride-PAD,z0+i/stride-PAD);
+            var p=new Surface(pack.face(states[i],kinds[i],seed),kinds[i],colors[i],heights[i],
+                    resolve(lower[i],heights[i],seed));
+            surfaces[i]=p;
+            ceiling[i]=Integer.MIN_VALUE;
+            if(p.y!=Integer.MIN_VALUE) for(var caster=p;caster!=null;caster=caster.below) {
+                if(caster.kind==3 || caster.kind==16) continue;
+                int max=16;
+                if(caster.face!=null && caster.face.heights()!=null) {
+                    max=0;
+                    for(byte value:caster.face.heights())max=Math.max(max,value);
+                }
+                ceiling[i]=Math.max(ceiling[i],caster.y*16+max);
+            }
+            // Do not bevel the entire ground square around a post, plant or pane.
+            while(p.below!=null && p.kind!=3 && (p.face==null || p.face.heights()!=null || p.kind==16))
+                p=p.below;
+            ground[i]=p.y;
+        }
+    }
+
     private int slope(int h,int j) {
-        return heights[j]==Integer.MIN_VALUE?0:Math.clamp(h-heights[j],-2,2);
+        return ground[j]==Integer.MIN_VALUE?0:Math.clamp(h-ground[j],-2,2);
     }
     private static int channel(double v) { return Math.clamp((int)(v+.5),0,255); }
 
+    // Trace a short line toward the northwest sun in sixteenths of a block.
+    // The halo covers the entire ray, including when it crosses an overview boundary.
+    private double light(int i,int x,int z,int y) {
+        for(int d=1;d<=PAD*16;d++) {
+            int sx=x-(d*7+5)/10,sz=z-d;
+            int j=i+(sx>>4)+(sz>>4)*stride;
+            if(ceiling[j]<=y+d) {
+                // Skip the remainder of an empty cell, but never skip a thin rail.
+                d+=Math.min(sx&15,sz&15);
+                continue;
+            }
+            for(var p=surfaces[j];p!=null;p=p.below) {
+                if(p.y*16+32<=y+d)break;
+                if(p.kind==3 || p.kind==16)continue;
+                int h=p.face==null?16:p.face.height(sx&15,sz&15);
+                if(h>0 && p.y*16+h>y+d) return 1-(.31-d*.0024)*(p.kind==2 ? .84 : 1);
+            }
+        }
+        return 1;
+    }
+
     private void block(int[] output,int x,int z) {
-        int i=(z+PAD)*stride+x+PAD,c=colors[i];
-        if(c==0)return;
-        int q=key.q(),kind=kinds[i],h=heights[i],seed=seed(x0+x,z0+z);
-        var face=pack.face(states[i],kind,seed);
-        boolean water=kind==3,leaf=kind==2;
+        int i=(z+PAD)*stride+x+PAD;
+        if(surfaces[i]==null)return;
+        int q=key.q(),h=ground[i];
         double shade=1;
         int north=0,west=0,south=0,east=0;
         if(h!=Integer.MIN_VALUE) {
             int dn=slope(h,i-stride),dw=slope(h,i-1),ds=slope(h,i+stride),de=slope(h,i+1);
             if(options.terrainShading()) {
                 north=dn*24;west=dw*19;south=-Math.abs(ds)*15;east=-Math.abs(de)*11;
-                for(int s=1;s<=PAD;s++) {
-                    int j=i-stride*s-(int)Math.round(.7*s);
-                    if(heights[j]>=h+s) {
-                        shade-=(.31-s*.039)*(kinds[j]==2 ? .84 : 1);
-                        break;
-                    }
-                }
             }
             if(options.ambientOcclusion())
                 shade+=.023*(Math.min(0,dn)+Math.min(0,dw)+Math.min(0,ds)+Math.min(0,de));
-        }
-        if(water && options.terrainShading()) {
-            if(kinds[i-stride]!=3 && kinds[i-stride]!=0)north=61;
-            if(kinds[i-1]!=3 && kinds[i-1]!=0)west=49;
-            if(kinds[i+stride]!=3 && kinds[i+stride]!=0)south=51;
-            if(kinds[i+1]!=3 && kinds[i+1]!=0)east=47;
-        }
-        int base=c;
-        if(face!=null && face.tint() && !options.biomeTint())
-            base=water?0x3f76e4:leaf?0x5b9346:0x88b65b;
-        int r=(base>>16)&255,g=(base>>8)&255,b=base&255;
-        double tr=1,tg=1,tb=1;
-        if(face!=null && face.tint()) {
-            double divisor=water?177:leaf?169:174;
-            tr=r/divisor;tg=g/divisor;tb=b/divisor;
         }
         int edge=q/4;
         for(int v=0;v<q;v++) {
@@ -141,21 +185,46 @@ final class DetailRenderer {
             double row=v<edge?north*(1-v/(double)edge):v>=q-edge?south*(1-(q-1-v)/(double)edge):0;
             for(int u=0;u<q;u++) {
                 double rim=row+(u<edge?west*(1-u/(double)edge):u>=q-edge?east*(1-(q-1-u)/(double)edge):0);
-                double light=shade*(1+rim*.004);
-                int p=face==null?base:face.pixel(q,u,v);
-                double alpha=face==null || (water && !options.transparentWater())?1:(p>>>24)/255.;
-                // Blend the still-water texture over the sampled depth color, and fill
-                // leaf cutouts with a darker canopy. Never reveal hidden terrain.
-                double behind=(1-alpha)*(leaf ? .5 : 1);
-                output[offset+u]=0xff000000
-                    | (channel((((p>>16)&255)*tr*alpha+r*behind)*light)<<16)
-                    | (channel((((p>>8)&255)*tg*alpha+g*behind)*light)<<8)
-                    | channel(((p&255)*tb*alpha+b*behind)*light);
+                int tx=(u*16+8)/q,tz=(v*16+8)/q;
+                double r=0,g=0,b=0,remaining=1;
+                // Front to back, so solid top pixels need no further work.
+                for(var p=surfaces[i];p!=null && remaining>0;p=p.below) {
+                    var face=p.face;
+                    boolean water=p.kind==3,leaf=p.kind==2;
+                    int base=p.color;
+                    if(face!=null && face.tint() && !options.biomeTint())
+                        base=water?0x3f76e4:leaf?0x5b9346:0x88b65b;
+                    int pixel=face==null?base:face.pixel(q,u,v);
+                    double alpha=face==null || (water && !options.transparentWater())?1:(pixel>>>24)/255.;
+                    if(water && options.transparentWater() && p.below!=null)
+                        alpha+= (1-alpha)*Math.min(1,(p.y-p.below.y-1)/8.);
+                    double brightness=shade*(1+rim*.004);
+                    if(options.terrainShading() && p.y!=Integer.MIN_VALUE && alpha>0) {
+                        int height=face==null?16:face.height(tx,tz);
+                        brightness*=light(i,tx,tz,p.y*16+height);
+                    }
+                    double weight=remaining*alpha*brightness;
+                    int br=(base>>16)&255,bg=(base>>8)&255,bb=base&255;
+                    double divisor=water?177:leaf?169:174;
+                    boolean tint=face!=null && face.tint();
+                    r+=((pixel>>16)&255)*weight*(tint?br/divisor:1);
+                    g+=((pixel>>8)&255)*weight*(tint?bg/divisor:1);
+                    b+=(pixel&255)*weight*(tint?bb/divisor:1);
+                    remaining*=1-alpha;
+                    if(p.below==null && remaining>0) {
+                        // Unavailable lower layers on old surveys must not paint yellow wheat squares.
+                        if(p.kind==13){br=111;bg=73;bb=45;}
+                        double back=remaining*brightness*(leaf ? .5 : 1);
+                        r+=br*back;g+=bg*back;b+=bb*back;
+                    }
+                }
+                output[offset+u]=0xff000000 | channel(r)<<16 | channel(g)<<8 | channel(b);
             }
         }
     }
 
     byte[] png() throws IOException {
+        prepare();
         var image=new BufferedImage(SIZE,SIZE,BufferedImage.TYPE_INT_ARGB);
         int[] pixels=((DataBufferInt)image.getRaster().getDataBuffer()).getData();
         for(int z=0;z<span;z++)for(int x=0;x<span;x++)block(pixels,x,z);

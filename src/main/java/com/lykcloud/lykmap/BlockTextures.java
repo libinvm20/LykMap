@@ -24,7 +24,7 @@ final class BlockTextures {
     private final Map<String,byte[]> assets = new HashMap<>();
     private final Map<String,JsonObject> models = lru(384);
     private final Map<String,int[][]> images = lru(512);
-    private final Map<String,List<Face>> states = lru(2048);
+    private final Map<String,List<Face>> states = lru(1024);
     final String version;
 
     private static <T> Map<String,T> lru(int limit) {
@@ -104,39 +104,38 @@ final class BlockTextures {
             try { reader.setInput(input,true,true);img=reader.read(0); }
             finally { reader.dispose(); }
             if (img==null) throw new IOException("Invalid image");
-            levels=new int[5][];
-            int[] raw=img.getRGB(0,0,width,width,null,0,width);
-            for (int level=4;level>=0;level--) {
-                int q=1<<level;
-                int[] next=levels[level]=new int[q*q];
-                for (int y=0;y<q;y++) for(int x=0;x<q;x++) {
-                    int x0=x*width/q, y0=y*width/q;
-                    int x1=Math.max(x0+1,(x+1)*width/q), y1=Math.max(y0+1,(y+1)*width/q);
-                    long r=0,g=0,b=0,a=0;
-                    for(int v=y0;v<y1;v++) for(int u=x0;u<x1;u++) {
-                        int c=raw[v*width+u],alpha=c>>>24;
-                        a+=alpha;r+=((c>>16)&255)*alpha;g+=((c>>8)&255)*alpha;b+=(c&255)*alpha;
-                    }
-                    if(a>0) next[y*q+x]=((int)(a/((x1-x0)*(y1-y0)))<<24)
-                            |((int)(r/a)<<16)|((int)(g/a)<<8)|(int)(b/a);
-                }
-                raw=next;width=q;
-            }
+            levels=scale(img.getRGB(0,0,width,width,null,0,width),width);
         } catch(IOException | RuntimeException e) { levels=null; }
         images.put(name,levels);
         return levels;
     }
 
-    record Face(int[][] levels, boolean tint, int rotation, int weight) {
-        int pixel(int q,int u,int v) {
-            int i=switch(rotation) {
-                case 1 -> (q-1-u)*q+v;
-                case 2 -> q*q-1-(v*q+u);
-                case 3 -> u*q+q-1-v;
-                default -> v*q+u;
-            };
-            return levels[Integer.numberOfTrailingZeros(q)][i];
+    private static int[][] scale(int[] raw,int width) {
+        int[][] levels=new int[5][];
+        for (int level=4;level>=0;level--) {
+            int q=1<<level;
+            int[] next=levels[level]=new int[q*q];
+            for (int y=0;y<q;y++) for(int x=0;x<q;x++) {
+                int x0=x*width/q, y0=y*width/q;
+                int x1=Math.max(x0+1,(x+1)*width/q), y1=Math.max(y0+1,(y+1)*width/q);
+                long r=0,g=0,b=0,a=0;
+                for(int v=y0;v<y1;v++) for(int u=x0;u<x1;u++) {
+                    int c=raw[v*width+u],alpha=c>>>24;
+                    a+=alpha;r+=((c>>16)&255)*alpha;g+=((c>>8)&255)*alpha;b+=(c&255)*alpha;
+                }
+                if(a>0) next[y*q+x]=((int)(a/((x1-x0)*(y1-y0)))<<24)
+                        |((int)(r/a)<<16)|((int)(g/a)<<8)|(int)(b/a);
+            }
+            raw=next;width=q;
         }
+        return levels;
+    }
+
+    record Face(int[][] levels,boolean tint,byte[] heights,int weight) {
+        int pixel(int q,int u,int v) {
+            return levels[Integer.numberOfTrailingZeros(q)][v*q+u];
+        }
+        int height(int u,int v) { return heights==null ? 16 : heights[v*16+u]&255; }
     }
 
     Face face(String state,int material,int seed) {
@@ -171,73 +170,129 @@ final class BlockTextures {
                 choice=entry.getValue();break;
             }
         }
+        var list=new ArrayList<Face>();
         if(choice==null && block.has("multipart")) {
+            // Each matching rule contributes geometry. The post and rails are simultaneous.
+            var parts=new ArrayList<JsonObject>();
             for(var e:block.getAsJsonArray("multipart")) {
                 var part=e.getAsJsonObject();
-                if(object(part,"when").entrySet().stream().allMatch(kv->kv.getValue().isJsonPrimitive()
-                        && Arrays.asList(kv.getValue().getAsString().split("\\|")).contains(props.get(kv.getKey())))) {
-                    choice=part.get("apply");break;
-                }
+                if(!matches(object(part,"when"),props,0))continue;
+                JsonElement apply=part.get("apply");
+                if(apply.isJsonArray())apply=apply.getAsJsonArray().get(0);
+                parts.add(apply.getAsJsonObject());
+                if(parts.size()==32)break;
             }
-        }
-        var variants=new JsonArray();
-        if(choice!=null && choice.isJsonArray()) variants=choice.getAsJsonArray();
-        else variants.add(choice==null?EMPTY:choice);
-        var list=new ArrayList<Face>();
-        for(int i=0;i<Math.min(16,variants.size());i++) {
-            var face=resolveFace(id,props.get("axis"),variants.get(i).getAsJsonObject());
-            if(face!=null)list.add(face);
+            add(list,id,props,parts,1);
+        } else {
+            var choices=new JsonArray();
+            if(choice!=null && choice.isJsonArray())choices=choice.getAsJsonArray();
+            else choices.add(choice==null?EMPTY:choice);
+            for(int i=0;i<Math.min(16,choices.size());i++) {
+                var variant=choices.get(i).getAsJsonObject();
+                add(list,id,props,List.of(variant),Math.clamp(number(variant,"weight",1),1,65535));
+            }
         }
         return list;
     }
 
-    private Face resolveFace(String id,String axis,JsonObject variant) {
+    private static boolean matches(JsonObject rule,Map<String,String> props,int depth) {
+        if(depth>8)return false;
+        for(var kv:rule.entrySet()) {
+            String key=kv.getKey();
+            if(key.equals("OR") || key.equals("AND")) {
+                boolean or=key.equals("OR"),matched=!or;
+                for(var item:kv.getValue().getAsJsonArray()) {
+                    if(matches(item.getAsJsonObject(),props,depth+1)==or){matched=or;break;}
+                }
+                if(!matched)return false;
+            } else {
+                String value=kv.getValue().getAsString();
+                boolean exclude=value.startsWith("!");
+                if(Arrays.asList(value.substring(exclude?1:0).split("\\|")).contains(props.get(key))==exclude)return false;
+            }
+        }
+        return true;
+    }
+
+    private static String dereference(Map<String,String> textures,String ref) {
+        for(int i=0;i<12 && ref.startsWith("#");i++)ref=textures.getOrDefault(ref.substring(1),"");
+        return ref;
+    }
+
+    private static boolean tinted(String name,boolean mask) {
+        if(name.matches(".*/(?:cherry|pale_oak|red_poplar|orange_poplar|yellow_poplar|azalea|flowering_azalea)_leaves"))return false;
+        return mask || name.endsWith("grass_block_top") || name.endsWith("_leaves") || name.endsWith("short_grass");
+    }
+
+    private void add(List<Face> list,String id,Map<String,String> props,List<JsonObject> parts,int weight) {
+        var baked=new TopModel();
+        for(var variant:parts) {
+            var fallback=project(baked,id,props,variant,weight);
+            if(fallback!=null && parts.size()==1 && !baked.drawn) {
+                list.add(fallback);
+                return;
+            }
+        }
+        if(!baked.drawn)return;
+        // Coordinate-seeded quarter turns break repeating crop patterns, even after a restart.
+        int versions=baked.plant ? 4 : 1;
+        for(int i=0;i<versions;i++) {
+            if(i!=0)baked.rotateCrown();
+            list.add(new Face(scale(baked.pixels,16),baked.tinted,baked.heights(),weight));
+        }
+    }
+
+    private Face project(TopModel baked,String id,Map<String,String> props,JsonObject variant,int weight) {
         String base=id.replace(":",":block/");
         var textures=new HashMap<String,String>();
         JsonArray elements=null;
         String key=variant.has("model")?str(variant,"model"):base;
-        // Inherited faces use the most specific child's texture bindings.
         for(int depth=0;depth<12 && !key.isEmpty();depth++) {
             var item=json("models",key);
             if(elements==null && item.has("elements"))elements=item.getAsJsonArray("elements");
-            for(var e:object(item,"textures").entrySet())
-                if(e.getValue().isJsonPrimitive()) textures.putIfAbsent(e.getKey(),e.getValue().getAsString());
+            for(var e:object(item,"textures").entrySet()) {
+                var binding=e.getValue();
+                // Modern packs may attach sprite options such as force_translucent.
+                if(binding.isJsonObject())binding=binding.getAsJsonObject().get("sprite");
+                if(binding!=null && binding.isJsonPrimitive()) textures.putIfAbsent(e.getKey(),binding.getAsString());
+            }
             key=str(item,"parent");
         }
-        int pitch=turns(variant,"x");
-        JsonObject best=EMPTY;
-        boolean plant=false;
-        double score=-Double.MAX_VALUE;
-        if(elements!=null) for(var element:elements) {
-            var part=element.getAsJsonObject();
-            var faces=object(part,"faces");
-            plant|=number(object(faces,"north"),"tintindex",-1)>=0;
-            if(!faces.has(SIDES[pitch]))continue;
-            var a=part.getAsJsonArray("from");var b=part.getAsJsonArray("to");
-            int h=(pitch&1)==0?1:2;
-            double top=pitch==1||pitch==2 ? 16-a.get(h).getAsDouble() : b.get(h).getAsDouble();
-            double area=(b.get(0).getAsDouble()-a.get(0).getAsDouble())
-                    *(b.get(3-h).getAsDouble()-a.get(3-h).getAsDouble());
-            if(top*512+area>score) {best=object(faces,SIDES[pitch]);score=top*512+area;}
+        int pitch=turns(variant,"x"),yaw=turns(variant,"y");
+        boolean lock=variant.has("uvlock") && variant.get("uvlock").getAsBoolean();
+        boolean plantTint=false;
+        if(elements!=null)for(int i=0;i<Math.min(256,elements.size());i++) {
+            var element=elements.get(i).getAsJsonObject();
+            var faces=object(element,"faces");
+            for(var entry:faces.entrySet()) {
+                var face=entry.getValue().getAsJsonObject();
+                boolean tint=number(face,"tintindex",-1)>=0;
+                plantTint|=tint;
+                if(!element.has("rotation") && !entry.getKey().equals(SIDES[pitch]))continue;
+                String ref=dereference(textures,str(face,"texture"));
+                int[][] img=image(path("textures",ref));
+                if(img!=null)baked.paint(element,entry.getKey(),face,img[4],tinted(ref,tint),pitch,yaw,lock);
+            }
         }
-        String ref=str(best,"texture");
-        for(String fallback:List.of("up","top","end","all","cross","crop","particle","side"))
-            if(ref.isEmpty())ref=textures.getOrDefault(fallback,"");
-        for(int i=0;i<12 && ref.startsWith("#");i++)ref=textures.getOrDefault(ref.substring(1),"");
-        boolean water=id.equals("minecraft:water")||id.equals("minecraft:bubble_column");
-        boolean horizontal="x".equals(axis)||"z".equals(axis);
+        if(baked.drawn)return null;
+        boolean water=id.equals("minecraft:water") || id.equals("minecraft:bubble_column");
+        boolean horizontal=Set.of("x","z").contains(props.getOrDefault("axis","y"));
         String fallback=water?"block/water_still":id.equals("minecraft:lava")?"block/lava_still":horizontal?base:base+"_top";
-        for(String option:List.of(ref,fallback,base)) {
-            String name=path("textures",option);
-            var img=image(name);
+        var refs=new ArrayList<String>();
+        for(String option:List.of("up","top","end","all","cross","crop","particle","side"))
+            if(textures.containsKey(option))refs.add(dereference(textures,textures.get(option)));
+        refs.add(fallback);refs.add(base);
+        for(String ref:refs) {
+            int[][] img=image(path("textures",ref));
             if(img==null)continue;
-            boolean painted=name.matches(".*/(?:cherry|pale_oak|red_poplar|orange_poplar|yellow_poplar|azalea|flowering_azalea)_leaves\\.png");
-            boolean tint=!painted && (water || number(best,"tintindex",-1)>=0 || (best==EMPTY && plant)
-                    || name.endsWith("grass_block_top.png") || name.endsWith("_leaves.png") || name.endsWith("short_grass.png"));
-            int yaw=variant.has("y")?turns(variant,"y"):"x".equals(axis)?1:0;
-            if(variant.has("uvlock") && variant.get("uvlock").getAsBoolean()) yaw=0;
-            int rotation=(turns(best,"rotation")+yaw+(pitch==1?2:0))&3;
-            return new Face(img,tint,rotation,Math.clamp(number(variant,"weight",1),1,65535));
+            boolean crop=textures.containsKey("crop") || Terrain.material(id.substring(id.indexOf(':')+1))==13;
+            boolean tint=tinted(ref,plantTint);
+            if(crop || textures.containsKey("cross")) {
+                int age=Integer.parseInt(props.getOrDefault("age","-1"));
+                baked.plant(img[4],crop,tint,age,id.endsWith("beetroots") || id.endsWith("nether_wart")?3:7);
+                return null;
+            }
+            return new Face(img,water || tint,null,weight);
         }
         return null;
     }

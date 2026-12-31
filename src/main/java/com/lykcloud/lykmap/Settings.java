@@ -55,7 +55,7 @@ record Settings(String bind, int port, String publicUrl, String title, boolean a
             transparentWater=true
             # Download the verified default pack if absent. No pack files are served to visitors.
             autoResourcePack=true
-            # Refresh mapped chunks with missing block IDs when viewed at close zoom
+            # Refresh older mapped chunks without model layers when viewed at close zoom
             upgradeTiles=true
             showPlayers=true
             showSkins=true

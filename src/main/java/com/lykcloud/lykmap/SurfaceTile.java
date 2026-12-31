@@ -17,6 +17,7 @@ final class SurfaceTile {
     static final int TAG = 0x6c794d44; // lyMD, private, unsafe to copy after editing
     static final int BLOCKS = 0x6c794253; // lyBS, optional block-state palette
     private static final int MAX_NAMES = 2047, MAX_BLOCK_BYTES = 400_000;
+    final ColumnLayers layers = new ColumnLayers();
     final BufferedImage image;
     final String[] states = new String[N];
     // Separate 256x256 planes compress well. Material zero means no survey data (legacy tile).
@@ -44,26 +45,42 @@ final class SurfaceTile {
                     throw new IOException("Invalid surface planes");
             }
             int blockSize = in.readInt();
-            if (in.readInt() == BLOCKS) readBlocks(in,blockSize);
+            boolean found = in.readInt() == BLOCKS;
+            if (found) {
+                readBlocks(in,blockSize);
+                blockSize=in.readInt();
+                if (in.readInt()==ColumnLayers.TAG) {
+                    layers.read(in,blockSize);
+                    return;
+                }
+            }
+            // Old surveys may have skipped glass or recorded a fence without its connections.
+            if (found) layers.legacy.set(0,256);
         }
     }
 
     // Serve plain images only. Never send our material, height or state records over HTTP.
-    static byte[] overview(byte[] png) throws IOException {
-        int start=HEADER;
-        java.nio.ByteBuffer buffer=java.nio.ByteBuffer.wrap(png);
-        while(start+12<=png.length) {
-            int tag=buffer.getInt(start+4);
-            if(tag!=TAG && tag!=BLOCKS)break;
-            int size=buffer.getInt(start);
-            if(size<1 || size>png.length-start-12)throw new IOException("Invalid surface header");
-            start+=size+12;
+    static byte[] overview(Path file) throws IOException {
+        // Layer metadata can dwarf the visible image. Skip it without copying it for every viewer.
+        try (var in=new DataInputStream(new BufferedInputStream(Files.newInputStream(file)));
+             var bytes=new ByteArrayOutputStream();
+             var out=new DataOutputStream(bytes)) {
+            out.write(in.readNBytes(HEADER));
+            while(true) {
+                int size=in.readInt(),tag=in.readInt();
+                if (size<0 || size>4*1024*1024)throw new IOException("Invalid tile chunk");
+                if (tag==TAG || tag==BLOCKS || tag==ColumnLayers.TAG) {
+                    in.skipNBytes(size+4L);
+                    continue;
+                }
+                if (bytes.size()+size+12>1_048_576)throw new IOException("Oversized overview");
+                out.writeInt(size);
+                out.writeInt(tag);
+                out.write(in.readNBytes(size));
+                out.writeInt(in.readInt());
+                if (tag==0x49454e44) return bytes.toByteArray(); // IEND
+            }
         }
-        if(start==HEADER)return png;
-        byte[] result=new byte[HEADER+png.length-start];
-        System.arraycopy(png,0,result,0,HEADER);
-        System.arraycopy(png,start,result,HEADER,png.length-start);
-        return result;
     }
 
     // Two little-endian index planes, followed by a UTF-8 dictionary. Zero means unknown.
@@ -92,8 +109,9 @@ final class SurfaceTile {
     int[] missing(int focus) {
         var missing = new java.util.BitSet(256);
         for (int i=0;i<N;i++) {
-            if (states[i] == null && (image.getRGB(i&255,i>>8) >>> 24) != 0)
-                missing.set(((i>>8)&240) | ((i&255)>>4));
+            int chunk=((i>>8)&240) | ((i&255)>>4);
+            if ((states[i]==null || layers.legacy.get(chunk)) && (image.getRGB(i&255,i>>8) >>> 24)!=0)
+                missing.set(chunk);
         }
         return missing.stream().boxed().sorted(java.util.Comparator.comparingInt(index -> {
             int dx = (index&15) - (focus&15), dz = (index>>4) - (focus>>4);
@@ -134,7 +152,7 @@ final class SurfaceTile {
         return true;
     }
 
-    private static int crc(int tag, byte[] payload) {
+    static int crc(int tag, byte[] payload) {
         var crc = new CRC32();
         for (int shift = 24; shift >= 0; shift -= 8) crc.update(tag >>> shift);
         crc.update(payload);
@@ -168,7 +186,9 @@ final class SurfaceTile {
         try (var out = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(temp)))) {
             out.write(overview,0,HEADER);
             chunk(out,TAG,compress(data));
-            chunk(out,BLOCKS,blockData());
+            var blocks=blockData();
+            chunk(out,BLOCKS,blocks);
+            if (blocks!=null) chunk(out,ColumnLayers.TAG,layers.encode());
             out.write(overview,HEADER,overview.length-HEADER);
         }
     }

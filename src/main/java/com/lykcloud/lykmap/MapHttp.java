@@ -173,8 +173,8 @@ final class MapHttp implements AutoCloseable {
                     exchange.sendResponseHeaders(204,-1);
                     return;
                 }
-                if (Files.size(file) > 1_048_576L) { exchange.sendResponseHeaders(500,-1); return; }
-                image(exchange,SurfaceTile.overview(Files.readAllBytes(file)));
+                if (Files.size(file) > 5_242_880L) { exchange.sendResponseHeaders(500,-1); return; }
+                image(exchange,SurfaceTile.overview(file));
             } finally { requests.release(); }
         }
     }

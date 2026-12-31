@@ -114,7 +114,7 @@ public final class LykMap implements ModInitializer {
         if (e == null || !e.server.isSameThread() || e.http == null || e.pending.contains(chunk)) return;
         String world = e.loaded.get(chunk);
         if (world == null) return;
-        if (world.equals("nether") || pos.getY() >= chunk.getHeight(Heightmap.Types.WORLD_SURFACE,pos.getX(),pos.getZ())-1)
+        if (world.equals("nether") || pos.getY() >= chunk.getHeight(Heightmap.Types.WORLD_SURFACE,pos.getX(),pos.getZ())-ColumnLayers.MAX_DEPTH)
             e.pending.add(chunk);
     }
 
