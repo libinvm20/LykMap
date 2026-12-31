@@ -26,22 +26,34 @@ final class TopModel {
         static Point read(JsonArray v) {
             return new Point(v.get(0).getAsDouble(),v.get(1).getAsDouble(),v.get(2).getAsDouble());
         }
+        private static final String[] AXES={"x","y","z"};
+        Point rotate(Point o,String axis,double degrees,boolean rescale) {
+            double angle=Math.toRadians(degrees), cos=Math.cos(angle),sin=Math.sin(angle);
+            if (rescale && Math.abs(cos)>.001) {
+                sin/=cos;
+                cos=1;
+            }
+            double u=x-o.x,v=y-o.y,w=z-o.z;
+            return switch(axis) {
+                case "x" -> new Point(x,o.y+v*cos-w*sin,o.z+w*cos+v*sin);
+                case "y" -> new Point(o.x+u*cos+w*sin,y,o.z+w*cos-u*sin);
+                case "z" -> new Point(o.x+u*cos-v*sin,o.y+v*cos+u*sin,z);
+                default -> this;
+            };
+        }
         Point transform(JsonObject rotation,int pitch,int yaw) {
             double a=x,b=y,c=z;
             if (rotation!=null) {
                 Point o=read(rotation.getAsJsonArray("origin"));
-                double angle=Math.toRadians(rotation.get("angle").getAsDouble());
-                double cos=Math.cos(angle),sin=Math.sin(angle);
-                if (rotation.has("rescale") && rotation.get("rescale").getAsBoolean() && Math.abs(cos)>.001) {
-                    sin/=cos;
-                    cos=1;
+                // Newer models (e.g. hanging signs) also support Euler rotations.
+                if (rotation.has("axis")) {
+                    return rotate(o,rotation.get("axis").getAsString(),rotation.get("angle").getAsDouble(),
+                            rotation.has("rescale") && rotation.get("rescale").getAsBoolean()).transform(null,pitch,yaw);
                 }
-                double u=a-o.x,v=b-o.y,w=c-o.z;
-                switch(rotation.get("axis").getAsString()) {
-                    case "x" -> {b=o.y+v*cos-w*sin; c=o.z+w*cos+v*sin;}
-                    case "y" -> {a=o.x+u*cos+w*sin; c=o.z+w*cos-u*sin;}
-                    case "z" -> {a=o.x+u*cos-v*sin; b=o.y+v*cos+u*sin;}
-                }
+                Point p=this;
+                for(String axis:AXES) if(rotation.has(axis))
+                    p=p.rotate(o,axis,rotation.get(axis).getAsDouble(),false);
+                return p.transform(null,pitch,yaw);
             }
             for(int n=0;n<pitch;n++) { double old=b; b=16-c; c=old; }
             for(int n=0;n<yaw;n++) { double old=a; a=16-c; c=old; }
@@ -103,24 +115,34 @@ final class TopModel {
         }
     }
 
-    // The standard ladder is a vertical plane. Show its upper edge against the
-    // supporting block, using the first visible texel along each column of the sprite.
-    void ladder(int[] sprite, String facing) {
+    // Project the topmost opaque texel of each column along the supporting edge.
+    void edge(int[] sprite, int side, boolean tint) {
         for (int x=0;x<16;x++) {
-            int i=switch (facing) {
-                case "east" -> x*16;
-                case "south" -> 15-x;
-                case "west" -> (15-x)*16+15;
-                default -> 240+x; // north-facing ladder, supported on the south side
+            int i=switch (side) {
+                case 1 -> 15+16*x;
+                case 2 -> 255-x;
+                case 3 -> 16*(15-x);
+                default -> x;
             };
             for (int y=0;y<16;y++) {
                 int color=sprite[y*16+x];
                 if ((color>>>24)==0) continue;
+                if (16-y<depth[i]) break;
                 pixels[i]=color;
+                tinted|=tint;
                 depth[i]=16-y;
                 drawn=true;
                 break;
             }
+        }
+    }
+
+    void portal(int[] sprite, boolean alongX) {
+        for(int z=6;z<10;z++) for(int x=0;x<16;x++) {
+            int i=alongX?z*16+x:x*16+z;
+            pixels[i]=sprite[z*16+x];
+            depth[i]=16;
+            drawn=true;
         }
     }
 

@@ -213,13 +213,30 @@ final class TileStore implements AutoCloseable {
         }
     }
 
+    private static int groundHeight(Sample s,int i) {
+        var below=s.below==null ? null : s.below[i];
+        return s.heights[i] - (below!=null && s.materials[i]!=3 ? below.depth() : 0);
+    }
+
     static int shade(Sample s, int i) {
         int c = s.colors[i];
         if (c == 0) return 0;
-        short[] h = s.heights;
-        int dx = i%16 > 0 ? h[i]-h[i-1] : h[i+1]-h[i];
-        int dz = i >= 16 ? h[i]-h[i-16] : h[i+16]-h[i];
-        int light = 243 + Math.clamp(dx*10 + dz*19, -63, 40);
+        var below=s.below==null ? null : s.below[i];
+        if (below!=null && below.topTint()!=0) {
+            String state=s.states[i];
+            if (state!=null && (s.materials[i]==22 || state.contains(",flower_amount="))) {
+                // Approximate scatter coverage at one pixel per block. The detail
+                // renderer instead composites the exact model and alpha mask.
+                int n=state.indexOf("_amount=");
+                int count=n>=0 && n+8<state.length() ? Math.clamp(state.charAt(n+8)-'0',1,4) : 1;
+                int coverage=s.materials[i]==22 ? count*11 : count*9;
+                c=Terrain.blend(below.color(),c,coverage);
+            }
+        }
+        int h=groundHeight(s,i);
+        int dx = i%16 > 0 ? h-groundHeight(s,i-1) : groundHeight(s,i+1)-h;
+        int dz = i >= 16 ? h-groundHeight(s,i-16) : groundHeight(s,i+16)-h;
+        int light = 255 + Math.clamp(dx*10 + dz*19, -63, 40);
         int r = Math.min(255, ((c>>16)&255)*light/255);
         int g = Math.min(255, ((c>>8)&255)*light/255);
         int b = Math.min(255, (c&255)*light/255);

@@ -172,6 +172,15 @@ final class BlockTextures {
             String[] kv=values[i].split("=",2);
             if(kv.length==2)props.put(kv[0],kv[1]);
         }
+        // Old surveys recorded the facing but not the number of leaves or flowers.
+        // Draw a sparse cluster while the exact state is queued for resampling.
+        if (id.equals("minecraft:leaf_litter")) {
+            props.putIfAbsent("segment_amount","1");
+            props.putIfAbsent("facing","north");
+        } else if (id.equals("minecraft:wildflowers") || id.equals("minecraft:pink_petals")) {
+            props.putIfAbsent("flower_amount","1");
+            props.putIfAbsent("facing","north");
+        }
         var block=json("blockstates",id);
         JsonElement choice=null;
         for(var entry:object(block,"variants").entrySet()) {
@@ -191,7 +200,10 @@ final class BlockTextures {
                 parts.add(apply.getAsJsonObject());
                 if(parts.size()==32)break;
             }
-            add(list,id,props,parts,1);
+            if (parts.isEmpty() && id.endsWith("_wall")) {
+                // A disconnected wall with up=false has no visible geometry.
+                list.add(new Face(scale(new int[256],16),false,new byte[256],1));
+            } else add(list,id,props,parts,1);
         } else {
             var choices=new JsonArray();
             if(choice!=null && choice.isJsonArray())choices=choice.getAsJsonArray();
@@ -270,6 +282,13 @@ final class BlockTextures {
         int pitch=turns(variant,"x"),yaw=turns(variant,"y");
         boolean lock=variant.has("uvlock") && variant.get("uvlock").getAsBoolean();
         boolean plantTint=false;
+        // Vertical edge-only multipart faces share the same output. Project each
+        // attachment even when a previous part already painted another side.
+        boolean edge=pitch==0 && switch (id) {
+            case "minecraft:vine", "minecraft:glow_lichen", "minecraft:resin_clump",
+                 "minecraft:sculk_vein", "minecraft:pale_moss_carpet", "minecraft:fire" -> true;
+            default -> false;
+        };
         if(elements!=null)for(int i=0;i<Math.min(256,elements.size());i++) {
             var element=elements.get(i).getAsJsonObject();
             var faces=object(element,"faces");
@@ -277,10 +296,13 @@ final class BlockTextures {
                 var face=entry.getValue().getAsJsonObject();
                 boolean tint=number(face,"tintindex",-1)>=0;
                 plantTint|=tint;
-                if(!element.has("rotation") && !entry.getKey().equals(SIDES[pitch]))continue;
+                boolean rim=edge && !element.has("rotation") && entry.getKey().equals("north");
+                if(!rim && !element.has("rotation") && !entry.getKey().equals(SIDES[pitch]))continue;
                 String ref=dereference(textures,str(face,"texture"));
                 int[][] img=image(path("textures",ref));
-                if(img!=null)baked.paint(element,entry.getKey(),face,img[4],tinted(ref,tint),pitch,yaw,lock);
+                if(img==null)continue;
+                if (rim) baked.edge(img[4],yaw,tinted(ref,tint));
+                else baked.paint(element,entry.getKey(),face,img[4],tinted(ref,tint),pitch,yaw,lock);
             }
         }
         if(baked.drawn)return null;
@@ -297,7 +319,17 @@ final class BlockTextures {
             int[][] img=image(path("textures",ref));
             if(img==null)continue;
             if (ladder) {
-                baked.ladder(img[4],props.getOrDefault("facing","north"));
+                int side=switch (props.getOrDefault("facing","north")) {
+                    case "east" -> 3;
+                    case "south" -> 0;
+                    case "west" -> 1;
+                    default -> 2;
+                };
+                baked.edge(img[4],side,false);
+                return null;
+            }
+            if (id.equals("minecraft:nether_portal")) {
+                baked.portal(img[4],"x".equals(props.get("axis")));
                 return null;
             }
             boolean crop=textures.containsKey("crop") || Terrain.material(id.substring(id.indexOf(':')+1))==13;

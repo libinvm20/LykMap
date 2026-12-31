@@ -24,37 +24,47 @@ final class Terrain {
     private static Appearance describe(BlockState state) {
         var id = BuiltInRegistries.BLOCK.getKey(state.getBlock());
         var key = new StringBuilder(id.toString());
-        // Only appearance properties needed by top-face models. Never serialize block entities.
+        // Pack variants and multipart rules can use any state property (for example,
+        // leaf litter's segment_amount). Never sample inventories or block entity data.
         for (var p : state.getProperties()) {
-            switch (p.getName()) {
-                case "north", "east", "south", "west", "up", "down", "axis", "facing", "rotation", "half", "shape", "type", "age", "stage", "part",
-                        "snowy", "moisture", "lit", "open", "orientation", "layers", "hinge",
-                        "attachment", "vertical_direction", "tilt", "face", "hanging", "leaves", "candles" ->
-                    key.append(',').append(p.getName()).append('=').append(property(state,p));
-            }
+            key.append(',').append(p.getName()).append('=').append(property(state,p));
+            if (key.length()>SurfaceTile.MAX_STATE) break;
         }
-        String name = key.length() <= 128 ? key.toString() : id.toString();
+        String name = key.length() <= SurfaceTile.MAX_STATE ? key.toString() : id.toString();
         String path=id.getPath();
         byte kind=material(path);
-        return new Appearance(kind,name.length() <= 128 ? name : null,partial(path,kind));
+        return new Appearance(kind,name.length() <= SurfaceTile.MAX_STATE ? name : null,partial(path,kind));
     }
 
     // Only sample through visible gaps. Stop at roofs, opaque floors and leaf canopies.
     private static boolean partial(String path, int kind) {
-        if (kind==3 || kind==13 || kind==20 || path.contains("glass")) return true;
+        if (kind==3 || kind==13 || kind==20 || kind==22 || path.contains("glass")) return true;
         if (path.endsWith("_fence") || path.endsWith("_fence_gate") || path.endsWith("_wall")
                 || path.endsWith("_door") || path.endsWith("_trapdoor") || path.endsWith("_torch")
                 || path.endsWith("_candle") || path.endsWith("_chain") || path.endsWith("_bars")
                 || path.endsWith("_rail") || path.endsWith("_sapling") || path.endsWith("_rod")
                 || path.endsWith("_button") || path.endsWith("_pressure_plate") || path.endsWith("_sign")
                 || path.endsWith("_roots") || path.endsWith("_mushroom") || path.startsWith("potted_")
+                || path.endsWith("_grate") || path.endsWith("_shelf") || path.endsWith("_coral")
+                || path.endsWith("_coral_fan") || path.endsWith("_coral_wall_fan") || path.endsWith("_candle_cake")
+                || path.endsWith("_amethyst_bud") || path.endsWith("_skull") || path.endsWith("_head")
                 || path.endsWith("_lantern") && !path.equals("sea_lantern") && !path.equals("jack_o_lantern"))
             return true;
         return switch(path) {
             case "lantern","chain","torch","candle","rail","ladder","flower_pot","scaffolding",
                     "short_grass","tall_grass","fern","large_fern","bush","sweet_berry_bush","bamboo",
                     "sugar_cane","seagrass","tall_seagrass","vine","dead_bush","lily_pad","lily_of_the_valley",
-                    "leaf_litter","firefly_bush","short_dry_grass","tall_dry_grass","wither_rose",
+                    "test_instance_block","cake","candle_cake","comparator","repeater","nether_portal","tripwire_hook","sea_pickle",
+                    "turtle_egg","sniffer_egg","glow_lichen","resin_clump","sculk_vein","pale_moss_carpet",
+                    "amethyst_cluster","anvil","chipped_anvil","damaged_anvil","attached_melon_stem",
+                    "attached_pumpkin_stem","beacon","bell","big_dripleaf","big_dripleaf_stem","brewing_stand",
+                    "cactus_flower","campfire","soul_campfire","cave_vines","cave_vines_plant","chorus_flower",
+                    "chorus_plant","closed_eyeblossom","open_eyeblossom","cocoa","conduit","crimson_fungus",
+                    "dragon_egg","dried_ghast","fire","soul_fire","frogspawn","golden_dandelion","grindstone",
+                    "heavy_core","ice_crystal","icicle","mangrove_propagule","melon_stem","nether_sprouts",
+                    "pale_hanging_moss","piston","sticky_piston","pitcher_plant","pumpkin_stem","red_shrub",
+                    "small_dripleaf","spawner","spore_blossom","sulfur_spike","twisting_vines","twisting_vines_plant",
+                    "warped_fungus","weeping_vines","weeping_vines_plant","firefly_bush","short_dry_grass","tall_dry_grass","wither_rose",
                     "torchflower","pitcher_crop","torchflower_crop","cactus","pointed_dripstone",
                     "lever","cobweb","redstone_wire","tripwire","lantern_hanging" -> true;
             default -> false;
@@ -92,6 +102,7 @@ final class Terrain {
             case "lava", "magma_block" -> 12;
             case "wheat", "carrots", "potatoes", "beetroots", "nether_wart" -> 13;
             case "farmland" -> 14;
+            case "leaf_litter" -> 22;
             case "netherrack", "crimson_nylium", "warped_nylium", "soul_soil", "soul_sand" -> 15;
             case "ice", "packed_ice", "blue_ice", "frosted_ice" -> 16;
             case "gold_block", "iron_block", "diamond_block", "emerald_block", "netherite_block" -> 19;
@@ -142,7 +153,7 @@ final class Terrain {
                 // One water layer represents the whole column, down to a shallow bed.
                 if (count>0 && appearance.kind==3 && surfaces[count-1].kind==3) continue;
                 int rgb = map==MapColor.NONE ? 0xadc8cd : map.col;
-                if (map == MapColor.GRASS || map == MapColor.PLANT || map == MapColor.WATER) {
+                if (appearance.kind==22 || map == MapColor.GRASS || map == MapColor.PLANT || map == MapColor.WATER) {
                     var holder = chunk.getBiome(x,y,z);
                     Biome biome = holder.value();
                     if (map == MapColor.WATER) {
@@ -153,7 +164,10 @@ final class Terrain {
                             last = biome;
                             palette = palette(holder.getRegisteredName(),biome.getBaseTemperature(),biome.hasPrecipitation());
                         }
-                        rgb = vegetation(biome, palette, map == MapColor.GRASS, x, z);
+                        rgb = appearance.kind==22
+                                ? biome.getSpecialEffects().dryFoliageColorOverride().orElse(palette.dry())
+                                : vegetation(biome, palette, map == MapColor.GRASS ||
+                                        (appearance.kind==1 && !state.is(Blocks.VINE)), x, z);
                     }
                 }
                 // Species with fixed colors are independent of grass tint.
@@ -183,7 +197,8 @@ final class Terrain {
                 if (below==null) below=new ColumnLayers.Layer[256];
                 for (int j=count-1;j>0;j--) {
                     Appearance a=surfaces[j];
-                    if (a.key!=null) below[i]=new ColumnLayers.Layer(a.key,shades[j],a.kind,levels[0]-levels[j],below[i]);
+                    if (a.key!=null) below[i]=new ColumnLayers.Layer(a.key,shades[j],a.kind,
+                            levels[0]-levels[j],below[i],j==1 ? shades[0] : 0);
                 }
             }
         }
@@ -191,14 +206,16 @@ final class Terrain {
     }
 
     // Approximate vanilla climate tints without loading client textures on a dedicated server.
-    record Palette(int grass, int foliage) {}
+    record Palette(int grass, int foliage, int dry) {
+        Palette(int grass,int foliage) { this(grass,foliage,0xa36d46); }
+    }
     static Palette palette(String name, float temperature, boolean rain) {
         return switch (name) {
             case "minecraft:plains", "minecraft:sunflower_plains", "minecraft:river", "minecraft:beach" ->
-                    new Palette(0x91bd59,0x77ab2f);
+                    new Palette(0x91bd59,0x77ab2f,0xa37546);
             case "minecraft:forest", "minecraft:flower_forest", "minecraft:dark_forest", "minecraft:dappled_forest" ->
                     new Palette(0x79c05a,0x59ae30);
-            case "minecraft:birch_forest", "minecraft:old_growth_birch_forest" -> new Palette(0x88bb67,0x6ba941);
+            case "minecraft:birch_forest", "minecraft:old_growth_birch_forest" -> new Palette(0x88bb67,0x6ba941,0xa37246);
             case "minecraft:bamboo_jungle", "minecraft:jungle" -> new Palette(0x59c93c,0x30bb0b);
             case "minecraft:sparse_jungle" -> new Palette(0x64c73f,0x3eb80f);
             case "minecraft:taiga", "minecraft:old_growth_spruce_taiga" -> new Palette(0x86b783,0x68a464);
@@ -226,7 +243,7 @@ final class Terrain {
         return effects.foliageColorOverride().orElse(palette.foliage);
     }
 
-    private static int blend(int a, int b, int weight) {
+    static int blend(int a, int b, int weight) {
         int c = 0;
         for (int n=0; n<24; n+=8)
             c |= ((((a>>n)&255)*(100-weight) + ((b>>n)&255)*weight)/100) << n;

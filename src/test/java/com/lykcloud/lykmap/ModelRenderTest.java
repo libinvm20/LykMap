@@ -62,7 +62,29 @@ class ModelRenderTest {
                 {"variants":{"candles=1,lit=false":{"model":"test:block/post"},
                   "candles=4,lit=false":{"model":"test:block/light"}}}
                 """);
+            json(zip,"minecraft:blockstates/leaf_litter","""
+                {"multipart":[
+                  {"when":{"segment_amount":"1","facing":"north"},"apply":{"model":"test:block/scatter"}},
+                  {"when":{"segment_amount":"1","facing":"east"},"apply":{"model":"test:block/scatter","y":90}},
+                  {"when":{"segment_amount":"2|3|4"},"apply":{"model":"test:block/scatter"}},
+                  {"when":{"segment_amount":"2|3|4"},"apply":{"model":"test:block/scatter","y":180}}
+                ]}
+                """);
+            json(zip,"models/block/scatter","""
+                {"elements":[{"from":[0,0.25,0],"to":[8,0.25,8],
+                  "faces":{"up":{"texture":"test:block/scatter","tintindex":0}}}]}
+                """);
+            json(zip,"models/block/euler","""
+                {"elements":[{"from":[0,0,0],"to":[4,2,8],
+                  "rotation":{"origin":[8,0,8],"x":0,"y":90,"z":0},
+                  "faces":{"up":{"texture":"test:block/sample"}}}]}
+                """);
             var img=new BufferedImage(16,16,BufferedImage.TYPE_INT_ARGB);
+            img.setRGB(2,1,0xff808080);
+            img.setRGB(3,1,0xffc0c0c0);
+            zip.putNextEntry(new ZipEntry("assets/test/textures/block/scatter.png"));
+            ImageIO.write(img,"png",zip);
+            zip.closeEntry();
             for(int z=0;z<16;z++)for(int x=0;x<16;x++)img.setRGB(x,z,0xff000033|(x<<16)|(z<<8));
             zip.putNextEntry(new ZipEntry("assets/test/textures/block/sample.png"));
             ImageIO.write(img,"png",zip);
@@ -73,6 +95,81 @@ class ModelRenderTest {
 
     private static long count(BlockTextures.Face face) {
         return Arrays.stream(face.levels()[4]).filter(c->c>>>24!=0).count();
+    }
+
+    @Test void litterUsesCountRotationDryTintAndUnderlyingGrass() throws Exception {
+        var textures=pack();
+        var old="minecraft:leaf_litter,facing=north";
+        var one=old+",segment_amount=1";
+        var two=old+",segment_amount=2";
+        assertEquals(2,count(textures.face(old,21,0)));
+        assertEquals(2,count(textures.face(one,22,0)));
+        assertEquals(4,count(textures.face(two,22,0)));
+        var east=textures.face("minecraft:leaf_litter,segment_amount=1,facing=east",22,0);
+        assertEquals(0xff808080,east.pixel(16,14,2));
+        assertEquals(0,east.pixel(16,2,1));
+        assertEquals(22,Terrain.material("leaf_litter"));
+        var tile=new SurfaceTile(root.resolve("forest.png"));
+        tile.set(0,0,0xffa36d46,(byte)22,(short)78,one);
+        tile.layers.set(0,new ColumnLayers.Layer("test:floor",0xff487e33,1,1,null));
+        var image=ImageIO.read(new ByteArrayInputStream(render(tile,textures).png()));
+        assertEquals(0xff523723,image.getRGB(2,1),"multiply grayscale by the dry leaf tint");
+        assertEquals(0xff487e33,image.getRGB(0,0),"ground remains visible");
+        assertEquals(0xff487e33,image.getRGB(15,15));
+        var angled=textures.face("test:euler",21,0);
+        assertEquals(32,count(angled));
+        assertEquals(2,angled.height(0,15));
+    }
+
+    @Test void overviewBlendsLitterWithoutChangingItsDetailedTint() throws Exception {
+        var layers=new ColumnLayers.Layer[256];
+        var sample=new TileStore.Sample("overworld",0,0,new int[256],new short[256],
+                new byte[256],new String[256],layers);
+        int dry=0xffa36d46, grass=0xff79c05a;
+        Arrays.fill(sample.colors(),grass);
+        Arrays.fill(sample.heights(),(short)77);
+        sample.colors()[0]=dry;
+        sample.heights()[0]=78;
+        sample.materials()[0]=22;
+        sample.states()[0]="minecraft:leaf_litter,facing=north,segment_amount=1";
+        layers[0]=new ColumnLayers.Layer("test:floor",grass,1,1,null,dry);
+        int blended=TileStore.shade(sample,0);
+        assertEquals(0xff000000|Terrain.blend(grass,dry,11),blended);
+        assertEquals(grass,TileStore.shade(sample,1),"no false slope from a thin overlay");
+        Path file=root.resolve("forest.png");
+        var tile=new SurfaceTile(file);
+        tile.set(0,0,blended,(byte)22,(short)78,sample.states()[0]);
+        tile.layers.set(0,layers[0]);
+        tile.save(file);
+        assertEquals(blended,ImageIO.read(new ByteArrayInputStream(SurfaceTile.overview(file))).getRGB(0,0));
+        var detail=ImageIO.read(new ByteArrayInputStream(render(new SurfaceTile(file),pack()).png()));
+        assertEquals(0xff523723,detail.getRGB(2,1));
+        assertEquals(grass,detail.getRGB(4,4));
+    }
+
+    @Test void oldSurveysRefreshOnlyMappedChunksAndPreserveLongStates() throws Exception {
+        Path path=root.resolve("old.png");
+        var tile=new SurfaceTile(path);
+        String state="minecraft:chiseled_bookshelf,facing=north";
+        for(int i=0;i<6;i++) state+=",slot_"+i+"_occupied=false";
+        assertTrue(state.length()>128);
+        tile.set(19,3,0xff665544,(byte)6,(short)71,state);
+        tile.set(0,0,0xff915936,(byte)21,(short)78,"minecraft:leaf_litter,facing=north");
+        tile.save(path);
+        assertEquals(state,new SurfaceTile(path).states[3*256+19]);
+        var png=Files.readAllBytes(path);
+        var bytes=ByteBuffer.wrap(png);
+        int at=33;
+        while(bytes.getInt(at+4)!=ColumnLayers.TAG) at+=12+bytes.getInt(at);
+        int size=bytes.getInt(at);
+        png[at+8]=1;
+        bytes.putInt(at+8+size,SurfaceTile.crc(ColumnLayers.TAG,Arrays.copyOfRange(png,at+8,at+8+size)));
+        Files.write(path,png);
+        var old=new SurfaceTile(path);
+        assertArrayEquals(new int[]{0,1},old.missing(0));
+        old.layers.legacy.clear(0);
+        old.save(path);
+        assertArrayEquals(new int[]{1},new SurfaceTile(path).missing(0));
     }
 
     @Test void ladderFollowsSupportingEdgeAndExposesFloor() throws Exception {

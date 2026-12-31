@@ -43,7 +43,7 @@ final class DefaultPack {
                     connection.setInstanceFollowRedirects(false);
                     connection.setConnectTimeout(10_000);
                     connection.setReadTimeout(20_000);
-                    connection.setRequestProperty("User-Agent","LykMap/0.6.1");
+                    connection.setRequestProperty("User-Agent","LykMap/0.6.2");
                     try (var in = connection.getInputStream()) {
                         bytes = verified(in);
                     } finally { connection.disconnect(); }

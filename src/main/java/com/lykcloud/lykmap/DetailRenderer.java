@@ -68,6 +68,7 @@ final class DetailRenderer {
                         else kinds[i]=legacy(c);
                         states[i]=tile.states[j];
                         lower[i]=tile.layers.get(j);
+                        if (lower[i]!=null && lower[i].topTint()!=0) colors[i]=lower[i].topTint();
                     }
                 }
             }
@@ -193,7 +194,7 @@ final class DetailRenderer {
                     boolean water=p.kind==3,leaf=p.kind==2;
                     int base=p.color;
                     if(face!=null && face.tint() && !options.biomeTint())
-                        base=water?0x3f76e4:leaf?0x5b9346:0x88b65b;
+                        base=water?0x3f76e4:leaf?0x5b9346:p.kind==22?0xa36d46:0x88b65b;
                     int pixel=face==null?base:face.pixel(q,u,v);
                     double alpha=face==null || (water && !options.transparentWater())?1:(pixel>>>24)/255.;
                     if(water && options.transparentWater() && p.below!=null)
@@ -205,7 +206,9 @@ final class DetailRenderer {
                     }
                     double weight=remaining*alpha*brightness;
                     int br=(base>>16)&255,bg=(base>>8)&255,bb=base&255;
-                    double divisor=water?177:leaf?169:174;
+                    // Biome colors multiply the sprite channels. Normalizing by the
+                    // average sprite color washed out grass and blew out leaf highlights.
+                    double divisor=water?177:255;
                     boolean tint=face!=null && face.tint();
                     r+=((pixel>>16)&255)*weight*(tint?br/divisor:1);
                     g+=((pixel>>8)&255)*weight*(tint?bg/divisor:1);

@@ -16,7 +16,8 @@ final class SurfaceTile {
     static final int HEADER = 33; // signature and IHDR
     static final int TAG = 0x6c794d44; // lyMD, private, unsafe to copy after editing
     static final int BLOCKS = 0x6c794253; // lyBS, optional block-state palette
-    private static final int MAX_NAMES = 2047, MAX_BLOCK_BYTES = 400_000;
+    static final int MAX_STATE = 192; // 26.4.1 bookshelves need room for six occupied-slot properties.
+    private static final int MAX_NAMES = 2047, MAX_BLOCK_BYTES = 2*N + MAX_NAMES*(MAX_STATE+1) + 1024;
     final ColumnLayers layers = new ColumnLayers();
     final BufferedImage image;
     final String[] states = new String[N];
@@ -96,7 +97,7 @@ final class SurfaceTile {
             String[] names = new String(decoded,2*N,decoded.length-2*N,StandardCharsets.UTF_8).split("\n",MAX_NAMES+1);
             if (names.length > MAX_NAMES) throw new IOException("Oversized block palette");
             for (String name : names)
-                if (name.isEmpty() || name.length() > 128) throw new IOException("Invalid block name");
+                if (name.isEmpty() || name.length() > MAX_STATE) throw new IOException("Invalid block name");
             for (int i=0; i<N; i++) {
                 int id = (decoded[i]&255) | ((decoded[N+i]&255)<<8);
                 if (id > names.length) throw new IOException("Invalid block index");

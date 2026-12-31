@@ -9,7 +9,13 @@ final class ColumnLayers {
     static final int TAG = 0x6c794c53; // lyLS, private PNG ancillary chunk
     static final int MAX_DEPTH = 8, MAX_LAYERS = 4;
     private static final int MAX_BYTES = 4*1024*1024;
-    record Layer(String state, int color, int kind, int depth, Layer below) {}
+    // Only the first layer carries the unblended surface tint. The public overview
+    // can then blend small ground cover without recoloring its close-up texture.
+    record Layer(String state, int color, int kind, int depth, Layer below, int topTint) {
+        Layer(String state,int color,int kind,int depth,Layer below) {
+            this(state,color,kind,depth,below,0);
+        }
+    }
 
     // No reference plane for solid terrain. Share common sequences within each tile.
     private Layer[] columns;
@@ -29,7 +35,7 @@ final class ColumnLayers {
     // Store a sorted sparse list of columns. Repeated names use short dictionary indices.
     byte[] encode() throws IOException {
         var bytes = new ByteArrayOutputStream();
-        bytes.write(1);
+        bytes.write(2);
         var ids = new HashMap<String,Integer>();
         try (var deflater = new Deflater(Deflater.BEST_SPEED);
              var out = new DataOutputStream(new DeflaterOutputStream(bytes,deflater))) {
@@ -37,6 +43,7 @@ final class ColumnLayers {
             if (columns != null) for (int i=0;i<columns.length;i++) {
                 if (columns[i]==null) continue;
                 out.writeShort(i);
+                out.writeInt(columns[i].topTint);
                 for (Layer p=columns[i]; p!=null; p=p.below) {
                     Integer id = ids.get(p.state);
                     if (id==null) {
@@ -59,7 +66,7 @@ final class ColumnLayers {
         if (size<2 || size>MAX_BYTES) throw new IOException("Invalid layer size");
         byte[] bytes = new byte[size];
         input.readFully(bytes);
-        if (input.readInt()!=SurfaceTile.crc(TAG,bytes) || bytes[0]!=1)
+        if (input.readInt()!=SurfaceTile.crc(TAG,bytes) || (bytes[0]!=1 && bytes[0]!=2))
             throw new IOException("Invalid layer data");
         var names = new ArrayList<String>();
         try (var zip=new InflaterInputStream(new ByteArrayInputStream(bytes,1,size-1));
@@ -67,27 +74,31 @@ final class ColumnLayers {
             byte[] mask = new byte[32];
             in.readFully(mask);
             legacy.or(BitSet.valueOf(mask));
+            // v1 skipped some visible blocks entirely and omitted model selectors. Only
+            // mapped chunks are visited. Each replacement sample clears its own flag.
+            if (bytes[0]==1) legacy.set(0,256);
             int previous=-1;
             for (int first; (first=in.read())!=-1; ) {
                 int index = first<<8 | in.readUnsignedByte();
                 if (index<=previous) throw new IOException("Invalid layer order");
                 previous=index;
-                set(index,readLayer(in,names,0,1));
+                int topTint=bytes[0]>=2 ? in.readInt() : 0;
+                set(index,readLayer(in,names,0,1,topTint));
             }
         }
     }
 
-    private static Layer readLayer(DataInputStream in, List<String> names, int lastDepth, int count) throws IOException {
+    private static Layer readLayer(DataInputStream in, List<String> names, int lastDepth, int count, int topTint) throws IOException {
         int id=in.readUnsignedShort();
         if (id==0xffff) return null;
         if (id>names.size() || id>=8192 || count>=MAX_LAYERS) throw new IOException("Invalid layer index");
         if (id==names.size()) {
             String name=in.readUTF();
-            if (name.isEmpty() || name.length()>128) throw new IOException("Invalid layer name");
+            if (name.isEmpty() || name.length()>SurfaceTile.MAX_STATE) throw new IOException("Invalid layer name");
             names.add(name);
         }
         int color=in.readInt(), kind=in.readUnsignedByte(), depth=in.readUnsignedByte();
         if (depth<=lastDepth || depth>MAX_DEPTH) throw new IOException("Invalid layer depth");
-        return new Layer(names.get(id),color,kind,depth,readLayer(in,names,depth,count+1));
+        return new Layer(names.get(id),color,kind,depth,readLayer(in,names,depth,count+1,0),topTint);
     }
 }
