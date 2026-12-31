@@ -22,6 +22,13 @@ The [JUnit tests](../src/test/java/com/lykcloud/lykmap) cover configuration, pri
 - Install Python Playwright and Chromium, then run `python tools/test_tiles.py`. This checks desktop and mobile rendering, busy-worker retries, live edits, reloads, pack changes and the detail switch. You can set `CHROMIUM` to an installed browser executable.
 - For a live test, open an explored area at high zoom. With default settings, `#world=overworld&x=489&z=826&zoom=27` should request `/tiles/overworld/16/30/51.png`. The browser should receive a PNG and no resource pack ZIP. Change a surface block, watch the image update and check the cache hits in `/lykmap status` after reopening the view.
 
+### Check old jungle tiles on an empty server
+
+1. Use a disposable copy of a test world with an old LykMap 0.6.2 tile containing hanging vines at least four blocks long. Keep the original tile for each repeat.
+2. Start the new build with `upgradeTiles=true` and `pause-when-empty-seconds=4`. Wait for the empty-server pause in the log before opening the map.
+3. Run `lykmap pause` in the console. Zoom in on the vines. The old chunk should stay unchanged until you run `lykmap resume`.
+4. After resuming, verify that the open map shows the ground without a reload, the log reports a completed tile upgrade and `/api/state` shows an increased map revision with the same `dayTime`. Compare the resulting PNG with a second run using an active server.
+
 ## How rendering works
 
 1. Fabric events track loaded chunks. A mixin queues chunks after successful block changes. Repeated changes to one pending chunk share a queue entry.
@@ -40,7 +47,7 @@ At close zoom the renderer projects the model from above, using face texture coo
 
 - Fences, panes and walls use their actual connections. A standard lantern covers 6 × 6 pixels with a 4 × 4 cap at maximum detail.
 - Leaf litter, wildflowers, petals and candles use their amount and other block properties. At overview scale, ground cover blends with the floor. Close views use the model’s transparency.
-- Vertical ladders, vines and lichen appear along their supporting edges. Crops use overhead clusters that grow with the crop stage.
+- Vertical ladders, vines and lichen appear along their supporting edges. When a saved column ends in a vine with no recorded floor, its pack sprite fills the gaps as a temporary preview. The preview adds no shadow geometry. A fresh sample replaces it with the actual surface below. Crops use overhead clusters that grow with the crop stage.
 - Bamboo uses the pack’s small or large leaf sprite around the stalk tip. Transparent pixels show the sampled terrain below.
 - Animated textures use their first square frame. Block entities, custom model loaders, geometry extending outside a block and complex multipart models can differ from the in-game view.
 
@@ -77,7 +84,7 @@ Block IDs and properties are limited to 192 characters per state. The sampler ex
 
 - With compressed object references, 32 overview tiles use about 6 MiB for material and height planes and 8 MiB for top-state references. Each tile with extra layers needs another 256 KiB reference array plus shared records. These figures cover only part of the mod’s memory use. The under-100 MB goal has not been benchmarked on a populated SMP.
 - Terrain sampling pauses when average tick time reaches `pauseAboveMspt`. It resumes below the threshold minus 5 ms. Monitor tick time, process memory, disk space and queue length under your own workload.
-- The built-in HTTP server provides read-only access. `/api/state` returns a snapshot. The `/events` stream has 32 viewer slots and publishes about once per second while the server ticks. Cached maps stay available if Minecraft pauses when empty.
+- The built-in HTTP server provides read-only access. `/api/state` returns a snapshot. The `/events` stream has 32 viewer slots and publishes about once per second while the server ticks. In Minecraft 26.4.1 the empty-server branch returns before Fabric’s end-of-tick event. A mixin runs the same map work after the connection tick on that branch. World simulation stays paused. The normal work budget, TPS protection and explicit map pause still apply.
 - On the server, `curl -fsS http://127.0.0.1:8100/api/state` checks the default local endpoint. Responses can contain player coordinates. Review the [access guide](server-guide.md#open-the-map-from-another-device) before publishing a hostname.
 
 ## Publish a release

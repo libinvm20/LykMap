@@ -45,6 +45,9 @@ class ModelRenderTest {
                 {"multipart":[{"apply":{"model":"test:block/post"}},
                   {"when":{"leaves":"large|small"},"apply":{"model":"test:block/crown"}}]}
                 """);
+            json(zip,"minecraft:blockstates/vine","""
+                {"multipart":[{"when":{"north":"true"},"apply":{"model":"test:block/crown"}}]}
+                """);
             json(zip,"models/block/crown","""
                 {"textures":{"texture":"test:block/crown"},"elements":[
                   {"from":[0,0,8],"to":[16,16,8],"faces":{"north":{"texture":"#texture","tintindex":0}}}]}
@@ -184,6 +187,34 @@ class ModelRenderTest {
         assertEquals(0xff808080,image.getRGB(2,1),"precolored leaves");
         assertEquals(0xff070733,image.getRGB(7,7),"stalk above the crown");
         assertEquals(0xff425630,image.getRGB(0,0),"floor visible between leaves");
+    }
+
+    @Test void missingVineFloorUsesThePackUntilTheRealGroundArrives() throws Exception {
+        var textures=pack();
+        String vine="minecraft:vine,north=true";
+        int tint=0xff30bb0b;
+        var tile=new SurfaceTile(root.resolve("vines.png"));
+        var edge=textures.face(vine,1,0);
+        assertEquals(3,count(edge));
+        assertEquals(0,edge.height(3,1),"preview must not cast a solid shadow");
+        tile.set(0,0,tint,(byte)1,(short)82,vine);
+        tile.set(1,0,tint,(byte)1,(short)82,vine);
+        ColumnLayers.Layer run=null;
+        for(int i=3;i>0;i--) run=new ColumnLayers.Layer(vine,tint,1,i,run,tint);
+        tile.layers.set(1,run);
+        var initial=render(tile,textures);
+        var preview=ImageIO.read(new ByteArrayInputStream(initial.png()));
+        for (int x:List.of(0,16)) {
+            assertEquals(0xff248d08,preview.getRGB(x+3,1),"pack sprite multiplied by foliage tint");
+            assertNotEquals(tint,preview.getRGB(x+4,1),"transparent gaps must not show raw lime");
+        }
+        tile.layers.set(1,new ColumnLayers.Layer("test:floor",0xff665544,6,17,null,tint));
+        var updated=render(tile,textures);
+        assertNotEquals(initial.filename,updated.filename);
+        var image=ImageIO.read(new ByteArrayInputStream(updated.png()));
+        assertEquals(0xff665544,image.getRGB(19,1),"replace the preview with the real floor");
+        assertEquals(0xff248d08,image.getRGB(19,0),"keep the attachment along the edge");
+        assertEquals(0xff248d08,image.getRGB(3,1),"the other column is still unresolved");
     }
 
     @Test void v2SurveysRefreshOnlyChunksWithVerticalPlants() throws Exception {

@@ -108,6 +108,13 @@ public final class LykMap implements ModInitializer {
         }
     }
 
+    // Keep on-view repairs and their browser notifications moving on the server
+    // thread without advancing the world, even when no one is playing.
+    public static void emptyServerTick(MinecraftServer server) {
+        Engine e = active;
+        if (e != null && e.server == server && e.http != null) e.tick();
+    }
+
     public static void changed(LevelChunk chunk, BlockPos pos) {
         Engine e = active;
         if (e == null || !e.server.isSameThread() || e.http == null || e.pending.contains(chunk)) return;

@@ -18,7 +18,7 @@ record Settings(String bind, int port, String publicUrl, String title, boolean a
                   boolean biomeTint, boolean terrainShading, boolean ambientOcclusion, boolean transparentWater) {
         // Each tile key already identifies its resolution. Only include settings that change its pixels.
         String pixelStyle() {
-            return "v6-" + ((biomeTint ? 1 : 0) | (terrainShading ? 2 : 0)
+            return "v7-" + ((biomeTint ? 1 : 0) | (terrainShading ? 2 : 0)
                     | (ambientOcclusion ? 4 : 0) | (transparentWater ? 8 : 0));
         }
 

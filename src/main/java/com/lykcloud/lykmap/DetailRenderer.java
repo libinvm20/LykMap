@@ -196,6 +196,11 @@ final class DetailRenderer {
                     if(face!=null && face.tint() && !options.biomeTint())
                         base=water?0x3f76e4:leaf?0x5b9346:p.kind==22?0xa36d46:0x88b65b;
                     int pixel=face==null?base:face.pixel(q,u,v);
+                    // Only the last unbacked vine needs a preview. Keep its real
+                    // edge and never cover a surveyed floor or change shadow geometry.
+                    boolean bareVine=p.below==null && face!=null && face.vineSprite()!=null;
+                    if(bareVine && (pixel>>>24)==0)
+                        pixel=face.vineSprite()[Integer.numberOfTrailingZeros(q)][v*q+u];
                     double alpha=face==null || (water && !options.transparentWater())?1:(pixel>>>24)/255.;
                     if(water && options.transparentWater() && p.below!=null)
                         alpha+= (1-alpha)*Math.min(1,(p.y-p.below.y-1)/8.);
@@ -217,7 +222,7 @@ final class DetailRenderer {
                     if(p.below==null && remaining>0) {
                         // Unavailable lower layers on old surveys must not paint yellow wheat squares.
                         if(p.kind==13){br=111;bg=73;bb=45;}
-                        double back=remaining*brightness*(leaf ? .5 : 1);
+                        double back=remaining*brightness*(leaf || bareVine ? .5 : 1);
                         r+=br*back;g+=bg*back;b+=bb*back;
                     }
                 }

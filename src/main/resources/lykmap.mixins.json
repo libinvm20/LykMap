@@ -2,6 +2,6 @@
   "required": true,
   "package": "com.lykcloud.lykmap.mixin",
   "compatibilityLevel": "JAVA_25",
-  "mixins": ["LevelChunkMixin"],
+  "mixins": ["LevelChunkMixin", "MinecraftServerMixin"],
   "injectors": { "defaultRequire": 1 }
 }

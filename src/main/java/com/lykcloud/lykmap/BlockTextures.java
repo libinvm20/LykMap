@@ -131,7 +131,10 @@ final class BlockTextures {
         return levels;
     }
 
-    record Face(int[][] levels,boolean tint,byte[] heights,int weight) {
+    record Face(int[][] levels,boolean tint,byte[] heights,int weight,int[][] vineSprite) {
+        Face(int[][] levels,boolean tint,byte[] heights,int weight) {
+            this(levels,tint,heights,weight,null);
+        }
         int pixel(int q,int u,int v) {
             return levels[Integer.numberOfTrailingZeros(q)][v*q+u];
         }
@@ -260,7 +263,7 @@ final class BlockTextures {
         int versions=baked.plant ? 4 : 1;
         for(int i=0;i<versions;i++) {
             if(i!=0)baked.rotateCrown();
-            list.add(new Face(scale(baked.pixels,16),baked.tinted,baked.heights(),weight));
+            list.add(new Face(scale(baked.pixels,16),baked.tinted,baked.heights(),weight,baked.vineSprite));
         }
     }
 
@@ -313,8 +316,11 @@ final class BlockTextures {
                 String ref=dereference(textures,str(face,"texture"));
                 int[][] img=image(path("textures",ref));
                 if(img==null)continue;
-                if (rim) baked.edge(img[4],yaw,tinted(ref,tint));
-                else baked.paint(element,entry.getKey(),face,img[4],tinted(ref,tint),pitch,yaw,lock);
+                if (rim) {
+                    baked.edge(img[4],yaw,tinted(ref,tint));
+                    // Reuse the pack's own sprite if an old survey has no floor.
+                    if (id.equals("minecraft:vine")) baked.vineSprite=img;
+                } else baked.paint(element,entry.getKey(),face,img[4],tinted(ref,tint),pitch,yaw,lock);
             }
         }
         if (bamboo && bambooLeaves!=null) baked.bambooCrown(bambooLeaves);

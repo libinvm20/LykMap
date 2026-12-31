@@ -65,7 +65,7 @@ Type `/lykmap url` in Minecraft chat or ask the server owner for the map link. I
 You need a **dedicated Minecraft Java 26.4.1 server** running **Java 25**. LykMap was tested with [Fabric Loader 0.20.1](https://fabricmc.net/use/server/) and [Fabric API 0.170.1+26.4.1](https://modrinth.com/mod/fabric-api).
 
 1. Stop the Minecraft server and back up your world.
-2. Open the [latest release](https://github.com/libinvm20/LykMap/releases/latest). Under **Assets**, download the file ending in **`.jar`**, for example `lykmap-0.6.3.jar`. Skip the checksum and source code files.
+2. Open the [latest release](https://github.com/libinvm20/LykMap/releases/latest). Under **Assets**, download the file ending in **`.jar`**, for example `lykmap-0.6.4.jar`. Skip the checksum and source code files.
 3. Put the LykMap JAR and the matching Fabric API JAR in the server’s `mods/` folder. Keep one copy of each.
 4. Start the server. In the **server console**, type `lykmap status`. Look for `live`. The first texture download may take a little longer.
 5. Join the game and walk around. LykMap draws the areas you visit.

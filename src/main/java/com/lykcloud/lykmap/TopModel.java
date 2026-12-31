@@ -8,6 +8,7 @@ final class TopModel {
     final int[] pixels = new int[256];
     private final double[] depth = new double[256];
     boolean tinted, drawn, plant;
+    int[][] vineSprite;
 
     TopModel() { Arrays.fill(depth,Double.NEGATIVE_INFINITY); }
 

@@ -82,7 +82,7 @@ These examples use Minecraft chat. Drop the leading `/` in the server console. A
 
 A radius scan uses **X, Z, radius**, in that order. Leave out Y, which is height. The radius can be 1 to 2,048 blocks. Only one scan runs at a time. The scan includes whole chunks touching the circle, so the edges may extend slightly beyond it.
 
-LykMap never generates new terrain or forces chunks to load. It skips missing, unfinished or older-format chunks. Visit older terrain in game so Minecraft can update it, then scan again. If your server pauses while empty, join the game to get things moving.
+LykMap never generates new terrain or forces chunks to load. It skips missing, unfinished or older-format chunks. Visit older terrain in game so Minecraft can update it, then scan again. On Minecraft 26.4.1, scans can continue while the empty server pauses the world. If you paused the map with `/lykmap pause`, run `/lykmap resume`.
 
 In `/lykmap status`, `checked` counts chunks examined. `live queued` and `saved` count work accepted from loaded and saved chunks. Images may finish writing later. Unchanged areas don’t need new files. Stopping the map or restarting the server ends a scan.
 
@@ -113,7 +113,7 @@ Use square PNG files up to 2,048 pixels per side and 1 MiB each. Place them in t
 
 First, open **Map layers**, turn on **Terrain detail** and zoom in. Then run `/lykmap status`.
 
-**Bright green squares in the jungle?** Update to LykMap 0.6.3 or later. With `upgradeTiles=true`, zoom in and wait for the affected chunks to refresh. If any squares remain, stand in that area and run `/lykmap radiusrender 100`. Keep your existing map files.
+**Bright green squares around trees?** Stop the server, replace the old LykMap JAR with [0.6.4 or later](https://github.com/libinvm20/LykMap/releases/latest) and restart. Keep your saved map and `upgradeTiles=true`. Zoom in on the affected trees. You may briefly see a vine texture while LykMap reads the ground beneath it. The map can refresh with nobody online. If the ground still looks wrong, visit the area and run `/lykmap radiusrender 100`.
 
 | Status | What to do |
 | --- | --- |
