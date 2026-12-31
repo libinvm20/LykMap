@@ -49,7 +49,7 @@ final class DetailRenderer {
         MessageDigest digest;
         try { digest=MessageDigest.getInstance("SHA-256"); }
         catch(NoSuchAlgorithmException e) { throw new AssertionError(e); }
-        digest.update(("v3/"+pack.version+"/"+options+"/"+key).getBytes(StandardCharsets.UTF_8));
+        digest.update((options.pixelStyle()+"/"+pack.version+"/"+key).getBytes(StandardCharsets.UTF_8));
         for(int tz=(z0-PAD)>>8;tz<=(z0+span+PAD-1)>>8;tz++) {
             for(int tx=(x0-PAD)>>8;tx<=(x0+span+PAD-1)>>8;tx++) {
                 var tile=source.read(new TileStore.Key(key.world(),tx,tz));

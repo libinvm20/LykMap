@@ -16,7 +16,8 @@ class ModelRenderTest {
     @TempDir Path root;
 
     private static void json(ZipOutputStream out,String file,String value) throws IOException {
-        out.putNextEntry(new ZipEntry("assets/test/"+file+".json"));
+        String path=file.contains(":") ? file.replace(':','/') : "test/"+file;
+        out.putNextEntry(new ZipEntry("assets/"+path+".json"));
         out.write(value.getBytes(StandardCharsets.UTF_8));
         out.closeEntry();
     }
@@ -47,6 +48,20 @@ class ModelRenderTest {
                 {"textures":{"crop":"test:block/sample"},"elements":[
                   {"from":[0,-1,4],"to":[16,15,4],"faces":{"north":{"texture":"#crop"}}}]}
                 """);
+            json(zip,"minecraft:blockstates/ladder","""
+                {"variants":{"facing=north":{"model":"test:block/ladder"},
+                  "facing=east":{"model":"test:block/ladder","y":90},
+                  "facing=south":{"model":"test:block/ladder","y":180},
+                  "facing=west":{"model":"test:block/ladder","y":270}}}
+                """);
+            json(zip,"models/block/ladder","""
+                {"textures":{"texture":"test:block/sample"},"elements":[
+                  {"from":[0,0,15.2],"to":[16,16,15.2],"faces":{"north":{"texture":"#texture"}}}]}
+                """);
+            json(zip,"minecraft:blockstates/candle","""
+                {"variants":{"candles=1,lit=false":{"model":"test:block/post"},
+                  "candles=4,lit=false":{"model":"test:block/light"}}}
+                """);
             var img=new BufferedImage(16,16,BufferedImage.TYPE_INT_ARGB);
             for(int z=0;z<16;z++)for(int x=0;x<16;x++)img.setRGB(x,z,0xff000033|(x<<16)|(z<<8));
             zip.putNextEntry(new ZipEntry("assets/test/textures/block/sample.png"));
@@ -58,6 +73,48 @@ class ModelRenderTest {
 
     private static long count(BlockTextures.Face face) {
         return Arrays.stream(face.levels()[4]).filter(c->c>>>24!=0).count();
+    }
+
+    @Test void ladderFollowsSupportingEdgeAndExposesFloor() throws Exception {
+        var textures=pack();
+        var tile=new SurfaceTile(root.resolve("test.png"));
+        String[] directions={"north","east","south","west"};
+        for(int i=0;i<4;i++) {
+            String state="minecraft:ladder,facing="+directions[i];
+            tile.set(i,0,0xffcccccc,(byte)21,(short)70,state);
+            tile.layers.set(i,new ColumnLayers.Layer("test:floor",0xff554422,6,1,null));
+            assertEquals(16,count(textures.face(state,21,0)));
+        }
+        var image=ImageIO.read(new ByteArrayInputStream(render(tile,textures).png()));
+        for(int z=0;z<16;z++) for(int x=0;x<16;x++) {
+            assertEquals(z==15,image.getRGB(x,z)!=0xff554422);
+            assertEquals(x==0,image.getRGB(16+x,z)!=0xff554422);
+            assertEquals(z==0,image.getRGB(32+x,z)!=0xff554422);
+            assertEquals(x==15,image.getRGB(48+x,z)!=0xff554422);
+        }
+    }
+
+    @Test void oldCandleColumnsAreResurveyedSelectively() throws Exception {
+        var textures=pack();
+        String old="minecraft:candle,lit=false";
+        String single="minecraft:candle,lit=false,candles=1";
+        String group="minecraft:candle,candles=4,lit=false";
+        assertEquals(16,count(textures.face(old,21,0)));
+        assertEquals(16,count(textures.face(single,21,0)));
+        assertEquals(36,count(textures.face(group,21,0)));
+        Path file=root.resolve("candles.png");
+        var tile=new SurfaceTile(file);
+        tile.set(0,0,0xffcccccc,(byte)21,(short)70,old);
+        tile.set(16,0,0xffcccccc,(byte)21,(short)70,"minecraft:glass");
+        tile.layers.set(16,new ColumnLayers.Layer("minecraft:red_candle,lit=true",0xff662222,21,1,null));
+        tile.set(32,0,0xffcccccc,(byte)21,(short)70,group);
+        tile.set(48,0,0xffcccccc,(byte)21,(short)70,"minecraft:candle_cake,lit=false");
+        tile.save(file);
+        var restored=new SurfaceTile(file);
+        assertArrayEquals(new int[]{0,1},restored.missing(0));
+        restored.set(0,0,0xffcccccc,(byte)21,(short)70,single);
+        restored.layers.set(16,new ColumnLayers.Layer("minecraft:red_candle,candles=2,lit=true",0xff662222,21,1,null));
+        assertArrayEquals(new int[0],restored.missing(0));
     }
 
     @Test void uvDepthAndDirectionalConnections() throws Exception {

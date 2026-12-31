@@ -103,6 +103,27 @@ final class TopModel {
         }
     }
 
+    // The standard ladder is a vertical plane. Show its upper edge against the
+    // supporting block, using the first visible texel along each column of the sprite.
+    void ladder(int[] sprite, String facing) {
+        for (int x=0;x<16;x++) {
+            int i=switch (facing) {
+                case "east" -> x*16;
+                case "south" -> 15-x;
+                case "west" -> (15-x)*16+15;
+                default -> 240+x; // north-facing ladder, supported on the south side
+            };
+            for (int y=0;y<16;y++) {
+                int color=sprite[y*16+x];
+                if ((color>>>24)==0) continue;
+                pixels[i]=color;
+                depth[i]=16-y;
+                drawn=true;
+                break;
+            }
+        }
+    }
+
     // Vertical plant quads are invisible from directly above. Use their actual opaque
     // colors, ordered tip to root, to draw small crowns over the surveyed ground.
     void plant(int[] sprite,boolean crop,boolean tint,int age,int maxAge) {

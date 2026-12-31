@@ -29,7 +29,7 @@ final class Terrain {
             switch (p.getName()) {
                 case "north", "east", "south", "west", "up", "down", "axis", "facing", "rotation", "half", "shape", "type", "age", "stage", "part",
                         "snowy", "moisture", "lit", "open", "orientation", "layers", "hinge",
-                        "attachment", "vertical_direction", "tilt", "face", "hanging", "leaves" ->
+                        "attachment", "vertical_direction", "tilt", "face", "hanging", "leaves", "candles" ->
                     key.append(',').append(p.getName()).append('=').append(property(state,p));
             }
         }

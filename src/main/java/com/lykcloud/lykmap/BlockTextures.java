@@ -155,7 +155,16 @@ final class BlockTextures {
         return null;
     }
 
+    static boolean legacyCandle(String state) {
+        if (state==null || !state.contains("candle") || state.contains(",candles=")) return false;
+        int end=state.indexOf(',');
+        String id=end<0?state:state.substring(0,end);
+        return id.startsWith("minecraft:") && (id.equals("minecraft:candle") || id.endsWith("_candle"));
+    }
+
     private List<Face> resolve(String state) {
+        // A v0.6.0 survey lacks the count. Show one until the chunk is re-sampled.
+        if (legacyCandle(state)) state+=",candles=1";
         String[] values=state.split(",");
         String id=values[0];
         var props=new HashMap<String,String>();
@@ -279,12 +288,18 @@ final class BlockTextures {
         boolean horizontal=Set.of("x","z").contains(props.getOrDefault("axis","y"));
         String fallback=water?"block/water_still":id.equals("minecraft:lava")?"block/lava_still":horizontal?base:base+"_top";
         var refs=new ArrayList<String>();
+        boolean ladder=id.equals("minecraft:ladder");
+        if (ladder && textures.containsKey("texture")) refs.add(dereference(textures,textures.get("texture")));
         for(String option:List.of("up","top","end","all","cross","crop","particle","side"))
             if(textures.containsKey(option))refs.add(dereference(textures,textures.get(option)));
         refs.add(fallback);refs.add(base);
         for(String ref:refs) {
             int[][] img=image(path("textures",ref));
             if(img==null)continue;
+            if (ladder) {
+                baked.ladder(img[4],props.getOrDefault("facing","north"));
+                return null;
+            }
             boolean crop=textures.containsKey("crop") || Terrain.material(id.substring(id.indexOf(':')+1))==13;
             boolean tint=tinted(ref,plantTint);
             if(crop || textures.containsKey("cross")) {

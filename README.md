@@ -15,7 +15,13 @@ Tested with **Minecraft Java Edition 26.4.1**, **Java 25**, **Fabric Loader 0.20
 
 Automatic updates sample loaded chunks. For areas explored before installation, try `/lykmap radiusrender overworld 0 0 200`. This reads saved terrain around X 0, Z 0 even when the area is unloaded. LykMap never generates terrain or forces chunks to load. Cached areas stay on disk.
 
-## Server-rendered textures in 0.6.0
+## Upgrading to 0.6.1
+
+**Check player visibility before restarting.** New installations and omitted player settings default to private. An existing `showPlayers=true` still publishes live positions, including when it came from the 0.6.0 template. For a public terrain map set `showPlayers=false` in `config/lykmap.properties`. Existing files are preserved. Startup and reload log a warning when live positions are enabled.
+
+Use a clean public map address in `publicUrl`. The web viewer and `/lykmap url` both omit query strings and fragments. The command is available to all players. If you previously included credentials in a URL, remove and replace them.
+
+## Server-rendered textures in 0.6.1
 
 Replace the old LykMap JAR while the server is stopped, then restart and refresh the map page. Keep the existing properties file and world cache. New settings have defaults even if they are missing from an older configuration. Run `/lykmap status` and look for `textures ready`. Turn on **Layers → Terrain detail** and zoom in. The number next to that switch shows the server's maximum texture resolution.
 
@@ -23,12 +29,14 @@ The server reads one resource pack for all viewers. It sends finished 256×256 P
 
 - **Default pack**. With `texturePack=default` and `autoResourcePack=true`, LykMap uses the [26.4.1 template](https://mediafilez.forgecdn.net/files/10393/570/minecraft-default-resource-pack-template-original-26.4.1.zip). If the ZIP is missing, the server fetches it in the background. LykMap checks the size and pinned SHA-256 and caches it in `config/lykmap/`. If the download fails, put the exact ZIP at `config/lykmap/minecraft-default-resource-pack-template-original-26.4.1.zip` and run `/lykmap reload`. With the default pack selected, `autoResourcePack=false` switches to the overview.
 - **Custom pack**. Put a Java resource pack at `config/lykmap/campfire.zip`, set `texturePack=campfire.zip` and run `/lykmap reload`. A named pack is local only and works with automatic downloads disabled. Switching packs refreshes close views without a world rescan. Use a complete pack for best coverage. Missing faces use the sampled surface color.
+- **Upgrading from 0.6.0**. The detail cache refreshes on demand. With `upgradeTiles=true`, viewing a tile with old candle data queues only the affected mapped chunks for another survey. Keep the world and the tile files.
 - **Upgrading from 0.5 or earlier**. Keep the world and map files. With `upgradeTiles=true`, zooming in schedules a fresh survey of old mapped chunks, even if they already contain block IDs. Old tiles can look incomplete until the server ticks and reads those chunks. The new renderer uses a different cache key. You do not need to delete cached images.
 - **Manual refresh**. Run `/lykmap render` for loaded chunks. To refresh the bridge and farm on Campfire SMP, use `/lykmap radiusrender overworld 338 960 32`. The scan covers both X 347, Z 969 and X 328, Z 953. Check `/lykmap status` for progress. The scan skips earlier Minecraft data versions.
 
 ### What close zoom shows
 
 - The server projects the block model from above. It uses the texture rectangle of each visible face, model rotations and height. A standard lantern covers a centered 6×6 area with a 4×4 cap at 16 pixels per block. Only its top is visible from above.
+- Candles use their count, color and lit state. Vanilla ladders have only vertical faces, so a thin textured edge represents the ladder against its support. Custom ladders with visible top faces use their model geometry.
 - Fences, walls and panes combine the matching post and directional rail models. Connections follow Minecraft's block states. Diagonally touching posts stay separate unless Minecraft connects them.
 - The renderer combines up to four visible layers within eight blocks of the top. This shows the actual floor around posts and through clear or stained glass. Shallow water blends with its bed when `transparentWater=true`. Deeper water retains its depth tint. The scan stops at a solid floor or canopy.
 - Wheat and other upright plants have no horizontal face. The map uses the pack's leaf and flower colors to draw overhead clusters. Crop coverage increases with age and the gaps show the surveyed soil. These shapes are approximations. Animated textures use their first square frame.
@@ -109,11 +117,11 @@ ambientOcclusion=true
 transparentWater=true
 autoResourcePack=true
 upgradeTiles=true
-showPlayers=true
-showSkins=true
-showHealth=true
-showArmor=true
-showHeldItem=true
+showPlayers=false
+showSkins=false
+showHealth=false
+showArmor=false
+showHeldItem=false
 chunksPerTick=2
 pauseAboveMspt=45
 # marker.market=overworld,120,-45,Market
@@ -122,10 +130,10 @@ pauseAboveMspt=45
 ```
 
 - Use `renderMode=overview` or `pixelsPerBlock=1` for the one-pixel overview alone. In server mode, choose 2, 4, 8 or 16 pixels per block for maximum detail. With `generateZoomLevels=false`, the browser uses the overview until it can show the highest configured level. Zoom reaches 64 screen pixels per block.
-- The shared PNG cache uses up to `maxTileCacheMB` MiB and 32,768 files under `<world>/lykmap/rendered/`. Set the limit to 0 to clear generated detail images and turn off disk caching for them. Exploration data in `<world>/lykmap/tiles/` is separate and stays intact.
+- The shared PNG cache uses up to `maxTileCacheMB` MiB and 32,768 files under `<world>/lykmap/rendered/`. Set the limit to 0 to clear generated detail images and turn off disk caching for them. Exploration data in `<world>/lykmap/tiles/` is separate and stays intact. Changing the budget preserves valid tiles that fit. Damaged detail PNGs with failed integrity checks are discarded and rendered again on demand.
 - Set `autoStart=false` to start manually on future boots. Changes to this setting take effect next boot. If the map is already stopped use `/lykmap start`.
 - Set `showPlayers=false` to omit the player list and positions from all responses. Spectators and invisible players are skipped. Third-party vanish integrations have not been tested.
-- Player details default to visible, including on upgrades from 0.1.0. Existing properties files are preserved. Add `showHealth=false`, `showArmor=false` or `showHeldItem=false` to omit those fields from the map and live API. Run `/lykmap reload` to apply changes.
+- To share positions, enable `showPlayers=true` only when all viewers should see player names, dimension and coordinates. Opt into any extra details with `showHealth=true`, `showArmor=true`, `showHeldItem=true` and `showSkins=true`. Run `/lykmap reload` to apply changes. The browser layer switch affects pins only.
 - With `showSkins=true`, the browser loads the face and hat from the player's profile texture on `textures.minecraft.net`. It contacts that host directly. Offline profiles or missing textures get a generated pixel face. Set the option to false to avoid texture requests.
 - `chunksPerTick` accepts 1 to 8. For a busy server, start at 1. `pauseAboveMspt` accepts 10 to 50 milliseconds. Sampling pauses at the threshold and resumes below the threshold minus 5 ms.
 - The live stream has 32 viewer slots. It publishes approximately once a second while the server ticks. If Minecraft suspends ticks while empty the HTTP server still serves cached terrain.
@@ -154,9 +162,9 @@ The additional-memory goal of under 100 MB has not been benchmarked on a populat
 
 ## GitHub Actions
 
-Pull requests and pushes to `main` run the Java 25 build and tests. The workflow checks the packaged mod metadata and web resources, then saves the installable JAR and its SHA-256 checksum as workflow artifacts for 14 days.
+Pull requests and pushes to `main` run the Java 25 build, JUnit tests and the mobile and desktop browser checks. The workflow checks the packaged mod metadata and web resources, then saves the installable JAR and its SHA-256 checksum as workflow artifacts for 14 days.
 
-On `main`, a successful build publishes a GitHub Release tagged `v<mod_version>` for each new version in `gradle.properties`. For the next release, change `mod_version` to a new three-part version such as `0.6.1` and merge or push to `main`. Existing releases stay unchanged. You can retry from **Actions → Build and release LykMap → Run workflow** on `main`. Only the release job gets repository write access. It uses the built-in GitHub token.
+On `main`, a successful build publishes a GitHub Release tagged `v<mod_version>` for each new version in `gradle.properties`. For the next release, change `mod_version` to a new three-part version such as `0.6.2` and merge or push to `main`. Existing releases stay unchanged. You can retry from **Actions → Build and release LykMap → Run workflow** on `main`. Only the release job gets repository write access. It uses the built-in GitHub token.
 
 ## Build and test
 
@@ -168,8 +176,8 @@ Use a JDK 25 installation. The supplied wrapper downloads Gradle 9.8.0 and the b
 
 On Windows, run `gradlew.bat clean build`. The JUnit suite covers configuration, player visibility settings, radius selection, biome palettes, material selection, old tile upgrades, surface metadata, branding, throttle hysteresis, texture validation, tile updates, cache persistence, HTTP routes and live events. Run `./gradlew test` for the suite alone. For a local development server, use `./gradlew runServer` and follow Minecraft's EULA prompt if you agree. The optional command `python tools/preview.py` assembles an offline preview from the same web files.
 
-Renderer tests use small generated textures. They check all 16 fence connections, lantern UVs and heights, eight wheat stages, older tile upgrades, visible floor changes, model inheritance, rotation, downsampling, cross-chunk shading, pause and resume, cache eviction, restart, pack changes, and that the HTTP server excludes surface metadata and old pack routes.
+Renderer tests use small generated textures. They check all 16 fence connections, lantern UVs and heights, eight wheat stages, candle upgrades, all four ladder directions, same-length PNG corruption, cache budget changes, visible floor changes, model inheritance, rotation, downsampling, cross-chunk shading, pause and resume, cache eviction, restart, pack changes, and that the HTTP server excludes surface metadata and old pack routes.
 
-For an optional browser test, install Python Playwright and Chromium and run `python tools/test_tiles.py`. The test checks the overview, busy-worker retry, live edits, pack changes and detail switch on desktop and mobile layouts.
+To run the browser checks locally, install Python Playwright and Chromium and run `python tools/test_tiles.py`. The test checks the overview, busy-worker retry, live edits, pack changes and detail switch on desktop and mobile layouts.
 
 For a live check, open a fresh browser at a mapped location with `#world=overworld&x=489&z=826&zoom=27` appended to the map URL. At default settings the network panel should show `/tiles/overworld/16/30/51.png` and no resource-pack download. Change a surface block there and watch the map update. Reopening the same view should increase the cache hits in `/lykmap status`. Replace the example coordinates with a mapped location on your own server as needed.

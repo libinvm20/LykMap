@@ -226,6 +226,12 @@ public final class LykMap implements ModInitializer {
             pending.remove(chunk);
         }
 
+        private void reportVisibility() {
+            if (settings.players())
+                LOG.warn("LykMap showPlayers=true publishes names and coordinates to every map viewer. "
+                        + "Protect the map or set showPlayers=false in config/lykmap.properties.");
+        }
+
         void start(Settings s) throws IOException {
             if (http != null) throw new IllegalStateException("Already running");
             var images = images();
@@ -236,6 +242,7 @@ public final class LykMap implements ModInitializer {
             sampled = 0;
             try { http = new MapHttp(s.bind(),s.port(),cache,snapshot(),images); }
             catch (IOException | RuntimeException ex) { tiles.close(); tiles = null; throw ex; }
+            reportVisibility();
             configureTextures();
             http.publish(snapshot());
             pending.addAll(loaded.keySet());
@@ -260,13 +267,14 @@ public final class LykMap implements ModInitializer {
                 // Bind first. If binding fails, the existing map stays reachable.
                 MapHttp replacement = new MapHttp(candidate.bind(),candidate.port(),cache,
                         new MapHttp.State(candidate.title(),"starting",List.of(),List.of(),new TileStore.Changes(0,List.of()),
-                                0,"clear",Map.of(),candidate.shareUrl(),images.revision(),tiles.rendering()),images);
+                                0,"clear",Map.of(),candidate.publicUrl(),images.revision(),tiles.rendering()),images);
                 http.close();
                 http = replacement;
             }
             branding = images.revision();
             http.rebrand(images);
             settings = candidate;
+            reportVisibility();
             configureTextures();
             skins.clear();
             http.publish(snapshot());
@@ -375,7 +383,7 @@ public final class LykMap implements ModInitializer {
             var overworld = server.overworld();
             String weather = overworld.isThundering() ? "thunder" : overworld.isRaining() ? "rain" : "clear";
             return new MapHttp.State(settings.title(),status(),players,markers,tiles.changes(),
-                    Math.floorMod(overworld.getOverworldClockTime(),24000L),weather,borders,settings.shareUrl(),branding,tiles.rendering());
+                    Math.floorMod(overworld.getOverworldClockTime(),24000L),weather,borders,settings.publicUrl(),branding,tiles.rendering());
         }
     }
 

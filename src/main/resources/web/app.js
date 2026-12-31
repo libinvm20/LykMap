@@ -25,7 +25,7 @@
   const clamp = (n,min,max) => Math.max(min,Math.min(max,n));
   let state = {markers:[], players:[]}, world = 'overworld', tab = 'players';
   let w,h,dpr,minZoom,cx=0,cz=0,zoom=2,anim,following,revision,online=false,ready=false;
-  let pointer,frame,rowsKey='',emptySince=0,lastEmptyCheck;
+  let pointer,frame,rowsKey='',emptySince=0,lastEmptyCheck,detailVersion;
   const maxZoom=64;
   const tileSize = 256, tiles = new Map(), pins = new Map(), views = new Map();
   const pointers = new Map();
@@ -392,10 +392,12 @@
       $('serverLogo').src='/logo?v='+data.branding;
       $('favicon').href='/favicon?v='+data.branding;
     }
-    if(state.rendering?.version!==data.rendering?.version) {
-      for(const [key,tile] of tiles)if(tile.q>1)forget(key);
-    }
     const renderer=data.rendering;
+    // While the pack reloads, keep cached detail until the new pixel style is known.
+    if(renderer?.status!=='loading' && detailVersion!==renderer?.version) {
+      for(const [key,tile] of tiles)if(tile.q>1)forget(key);
+      detailVersion=renderer?.version;
+    }
     $('quality').textContent=demo?'Demo':renderer?.max>1?renderer.max+'×':
       ({loading:'Loading',unavailable:'Unavailable',off:'Off'}[renderer?.status]||'Overview');
     state=data; online=true;document.body.classList.add('connected');

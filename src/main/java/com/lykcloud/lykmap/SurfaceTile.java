@@ -110,8 +110,18 @@ final class SurfaceTile {
         var missing = new java.util.BitSet(256);
         for (int i=0;i<N;i++) {
             int chunk=((i>>8)&240) | ((i&255)>>4);
-            if ((states[i]==null || layers.legacy.get(chunk)) && (image.getRGB(i&255,i>>8) >>> 24)!=0)
-                missing.set(chunk);
+            if (missing.get(chunk)) continue;
+            if (states[i]==null || layers.legacy.get(chunk)) {
+                if ((image.getRGB(i&255,i>>8) >>> 24)!=0) missing.set(chunk);
+                continue;
+            }
+            if (BlockTextures.legacyCandle(states[i])) missing.set(chunk);
+            for (var layer=layers.get(i);layer!=null;layer=layer.below()) {
+                if (BlockTextures.legacyCandle(layer.state())) {
+                    missing.set(chunk);
+                    break;
+                }
+            }
         }
         return missing.stream().boxed().sorted(java.util.Comparator.comparingInt(index -> {
             int dx = (index&15) - (focus&15), dz = (index>>4) - (focus>>4);

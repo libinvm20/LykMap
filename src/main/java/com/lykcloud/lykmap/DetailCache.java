@@ -1,7 +1,9 @@
 package com.lykcloud.lykmap;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.file.*;
+import java.util.zip.CRC32;
 import java.util.*;
 
 /** Content-addressed PNGs. Only the tile worker touches the index or prunes files. */
@@ -49,6 +51,28 @@ final class DetailCache {
         }
     }
 
+    // Verify the PNG produced by our renderer without inflating it on every cache hit.
+    // A signature and length check alone cannot detect damaged compressed image data.
+    private static boolean intact(byte[] data) {
+        var png=ByteBuffer.wrap(data);
+        if (data.length < 33 || png.getLong()!=0x89504e470d0a1a0aL) return false;
+        var crc=new CRC32();
+        boolean pixels=false;
+        while (png.remaining()>=12) {
+            int size=png.getInt(), start=png.position(), type=png.getInt();
+            if (size<0 || size>png.remaining()-4) return false;
+            if (start==12 && (type!=0x49484452 || size!=13
+                    || png.getInt(16)!=TileStore.SIZE || png.getInt(20)!=TileStore.SIZE)) return false;
+            crc.reset();
+            crc.update(data,start,size+4);
+            png.position(start+4+size);
+            if (png.getInt()!=(int)crc.getValue()) return false;
+            if (type==0x49444154 && size>0) pixels=true;
+            if (type==0x49454e44) return pixels && size==0 && !png.hasRemaining();
+        }
+        return false;
+    }
+
     byte[] read(String name) throws IOException {
         Long length=sizes.get(name);
         if (length==null) return null;
@@ -56,11 +80,11 @@ final class DetailCache {
         if (Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS) && Files.size(file)==length) {
             try(var in=Files.newInputStream(file,LinkOption.NOFOLLOW_LINKS)) {
                 byte[] data=in.readNBytes(length.intValue());
-                if (data.length==length && data.length>=8 && java.nio.ByteBuffer.wrap(data).getLong()==0x89504e470d0a1a0aL)
-                    return data;
+                if (data.length==length && intact(data)) return data;
             } catch(NoSuchFileException ignored) {}
         }
         bytes-=sizes.remove(name);
+        if (Files.isRegularFile(file,LinkOption.NOFOLLOW_LINKS)) Files.deleteIfExists(file);
         return null;
     }
 

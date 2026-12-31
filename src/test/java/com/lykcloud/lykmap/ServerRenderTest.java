@@ -148,6 +148,65 @@ class ServerRenderTest {
         }
     }
 
+    @Test void changingCacheBudgetKeepsBothBrowserVersionAndDiskHits() throws Exception {
+        var pack=loadPack(77);
+        try (var store=new TileStore(folder.resolve("tiles"))) {
+            store.configure(pack,new Settings.Render("test.zip",16,true,2048,true,true,true,true));
+            assertTrue(store.offer(sample(0,80,"y")));
+            byte[] first=request(store,TILE);
+            var initial=store.rendering();
+            store.configure(pack,new Settings.Render("test.zip",16,true,1024,true,true,true,true));
+            assertEquals(initial,store.rendering());
+            assertArrayEquals(first,request(store,TILE));
+            assertEquals(1,store.hits.get());
+            assertEquals(1,store.renders.get());
+            store.configure(pack,new Settings.Render("test.zip",16,true,1024,true,false,true,true));
+            assertNotEquals(initial.version(),store.rendering().version());
+            assertNotNull(request(store,TILE));
+            assertEquals(2,store.renders.get(),"lighting changes invalidate the tile");
+        }
+    }
+
+    private static void damage(Path file) throws IOException {
+        var bytes=Files.readAllBytes(file);
+        var png=java.nio.ByteBuffer.wrap(bytes);
+        int at=8;
+        while (png.getInt(at+4)!=0x49444154) at+=12+png.getInt(at);
+        bytes[at+8]^=1; // Alter the compressed image while preserving length and signature.
+        Files.write(file,bytes);
+    }
+
+    @Test void damagedPngRegeneratesEvenAfterRestart() throws Exception {
+        var pack=loadPack(77);
+        var options=Settings.load(folder.resolve("lykmap.properties")).render();
+        Path root=folder.resolve("tiles"), file;
+        byte[] first;
+        try (var store=new TileStore(root)) {
+            store.configure(pack,options);
+            assertTrue(store.offer(sample(0,80,"y")));
+            first=request(store,TILE);
+            try (var files=Files.list(folder.resolve("rendered"))) {
+                file=files.findFirst().orElseThrow();
+            }
+            damage(file);
+            assertArrayEquals(first,request(store,TILE));
+            assertEquals(2,store.renders.get());
+            assertEquals(0,store.hits.get());
+            assertEquals(first.length,store.detailBytes());
+            assertArrayEquals(first,Files.readAllBytes(file));
+        }
+        damage(file);
+        try (var store=new TileStore(root)) {
+            store.configure(pack,options);
+            assertArrayEquals(first,request(store,TILE));
+            assertEquals(1,store.renders.get());
+            assertArrayEquals(first,request(store,TILE));
+            assertEquals(1,store.hits.get());
+            assertEquals(0,store.errors.get());
+            assertArrayEquals(first,Files.readAllBytes(file));
+        }
+    }
+
     @Test void httpServesOnlyFinishedTilesAndRevalidatesThem() throws Exception {
         var pack=loadPack(77);
         var options=Settings.load(folder.resolve("lykmap.properties")).render();

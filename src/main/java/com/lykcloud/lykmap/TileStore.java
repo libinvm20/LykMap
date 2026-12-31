@@ -86,7 +86,7 @@ final class TileStore implements AutoCloseable {
         var textures=current.pack.textures();
         var config=current.options;
         return new Rendering(current.pack.status(),textures==null?1:config.pixelsPerBlock(),config.generateZoomLevels(),
-                textures==null?"":textures.version.substring(0,16)+"-"+config.hashCode());
+                textures==null?"":textures.version.substring(0,16)+"-"+config.pixelStyle());
     }
 
     // A null result asks the viewer to retry. An empty PNG result denotes unmapped terrain.

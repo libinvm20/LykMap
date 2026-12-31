@@ -31,10 +31,31 @@ public final class MapTest {
         Files.writeString(file,"autoResourcePack=false\nupgradeTiles=false\n");
         check(!Settings.load(file).autoResourcePack() && !Settings.load(file).upgradeTiles(),"disable automatic features");
         check(defaults.markers().isEmpty() && defaults.autoStart(),"no fake markers");
-        check(defaults.health() && defaults.armor() && defaults.heldItem(),"player stats defaults");
+        check(!defaults.players() && !defaults.skins() && !defaults.health() && !defaults.armor()
+                && !defaults.heldItem(),"new configs keep player data private");
+        check(!Settings.load(file).players(),"omitted visibility defaults to private");
+        Files.writeString(file,"showPlayers=true\n");
+        var namesOnly=Settings.load(file);
+        check(namesOnly.players() && !namesOnly.skins() && !namesOnly.health() && !namesOnly.armor()
+                && !namesOnly.heldItem(),"player details require separate opt-in");
+        Files.writeString(file,"showPlayers=true\nshowHealth=true\nshowArmor=true\nshowHeldItem=true\nshowSkins=true\n");
+        var optedIn=Settings.load(file);
+        check(optedIn.players() && optedIn.skins() && optedIn.health() && optedIn.armor()
+                && optedIn.heldItem(),"explicit player visibility preserved");
         Files.writeString(file,"showHealth=false\nshowArmor=false\nshowHeldItem=false\npublicUrl=https://map.example.com/?key=ignored#anchor\n");
         var privateMap=Settings.load(file);
-        check(privateMap.shareUrl().equals("https://map.example.com/"),"omit URL parameters");
+        check(privateMap.publicUrl().equals("https://map.example.com/"),"omit URL parameters");
+        check(privateMap.url().equals(privateMap.publicUrl()),"command uses cleaned URL");
+        check(defaults.url().equals("http://127.0.0.1:8100/") && defaults.publicUrl().isEmpty(),"local fallback");
+        Files.writeString(file,"publicUrl=https://map.example.com:8443/view%20here#test\n");
+        check(Settings.load(file).url().equals("https://map.example.com:8443/view%20here"),"keep path and port");
+        for (String url : List.of("https://user:sample@map.example.org/","https://map example.org/sample","//sample")) {
+            Files.writeString(file,"publicUrl="+url);
+            try { Settings.load(file); throw new AssertionError("Invalid URL accepted"); }
+            catch (IllegalArgumentException expected) {
+                check(!expected.getMessage().contains("sample"),"invalid URL values stay private");
+            }
+        }
         check(!privateMap.health() && !privateMap.armor() && !privateMap.heldItem(),"privacy switches");
         Files.writeString(file,"marker.shop=nether,-10,2,Shop, east\nshowSkins=false\n");
         var custom=Settings.load(file);

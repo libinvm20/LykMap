@@ -67,6 +67,17 @@ def check(browser, mobile):
     state["changes"] = {"revision": 1, "tiles": ["overworld/1/3"]}
     publish()
     expect_pixel(red)
+    # A configuration reload can temporarily report an in-progress pack load.
+    # Keeping the same pixel style (e.g. a new disk limit) must reuse the detail tile.
+    detail_requests = paths.count(DETAIL)
+    ready = state["rendering"]
+    state["rendering"] = {"status": "loading", "max": 1, "levels": True, "version": ""}
+    publish()
+    expect_pixel(70)
+    state["rendering"] = ready
+    publish()
+    expect_pixel(red)
+    assert paths.count(DETAIL) == detail_requests
     red = 210
     state["rendering"]["version"] = "second"
     publish()

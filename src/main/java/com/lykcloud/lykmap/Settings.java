@@ -16,6 +16,12 @@ record Settings(String bind, int port, String publicUrl, String title, boolean a
                 List<Marker> markers) {
     record Render(String texturePack, int pixelsPerBlock, boolean generateZoomLevels, int maxTileCacheMB,
                   boolean biomeTint, boolean terrainShading, boolean ambientOcclusion, boolean transparentWater) {
+        // Each tile key already identifies its resolution. Only include settings that change its pixels.
+        String pixelStyle() {
+            return "v4-" + ((biomeTint ? 1 : 0) | (terrainShading ? 2 : 0)
+                    | (ambientOcclusion ? 4 : 0) | (transparentWater ? 8 : 0));
+        }
+
         static Render read(Properties p) {
             String mode = p.getProperty("renderMode","server").trim();
             if (!Set.of("server","overview").contains(mode))
@@ -57,11 +63,13 @@ record Settings(String bind, int port, String publicUrl, String title, boolean a
             autoResourcePack=true
             # Refresh older mapped chunks without model layers when viewed at close zoom
             upgradeTiles=true
-            showPlayers=true
-            showSkins=true
-            showHealth=true
-            showArmor=true
-            showHeldItem=true
+            # Enable only if every map viewer should see player names and live coordinates.
+            showPlayers=false
+            # Optional fields require showPlayers=true. Skins contact textures.minecraft.net.
+            showSkins=false
+            showHealth=false
+            showArmor=false
+            showHeldItem=false
             # Optional images: config/lykmap/logo.png and config/lykmap/favicon.png
             chunksPerTick=2
             pauseAboveMspt=45
@@ -77,10 +85,13 @@ record Settings(String bind, int port, String publicUrl, String title, boolean a
         }
         var p = new Properties();
         try (var input = Files.newBufferedReader(file, StandardCharsets.UTF_8)) { p.load(input); }
-        String url = p.getProperty("publicUrl", "").trim();
+        // Keep parameters out of every output, including command replies, errors and logs.
+        String url = p.getProperty("publicUrl", "").trim().split("[?#]",2)[0];
         if (!url.isEmpty()) {
-            var uri = URI.create(url);
-            if (uri.getHost() == null || !Set.of("https", "http").contains(uri.getScheme())
+            URI uri;
+            try { uri = URI.create(url); }
+            catch (IllegalArgumentException invalid) { throw new IllegalArgumentException("Invalid publicUrl"); }
+            if (uri.getHost() == null || uri.getScheme() == null || !Set.of("https", "http").contains(uri.getScheme())
                     || uri.getUserInfo() != null) throw new IllegalArgumentException("Invalid publicUrl");
         }
         String bind = p.getProperty("bind", "127.0.0.1").trim();
@@ -96,15 +107,10 @@ record Settings(String bind, int port, String publicUrl, String title, boolean a
         return new Settings(bind, number(p, "port", 8100, 1, 65535), url,
                 p.getProperty("title", "Campfire SMP").trim(), bool(p,"autoStart"),
                 bool(p,"autoResourcePack"), bool(p,"upgradeTiles"),
-                bool(p, "showPlayers"), bool(p, "showSkins"),
-                bool(p, "showHealth"), bool(p, "showArmor"), bool(p, "showHeldItem"),
+                bool(p, "showPlayers",false), bool(p, "showSkins",false),
+                bool(p, "showHealth",false), bool(p, "showArmor",false), bool(p, "showHeldItem",false),
                 number(p,"chunksPerTick",2,1,8), number(p,"pauseAboveMspt",45,10,50),
                 Render.read(p), List.copyOf(markers));
-    }
-
-    // Do not broadcast credentials or other parameters from a proxy URL to viewers.
-    String shareUrl() {
-        return publicUrl.split("[?#]",2)[0];
     }
 
     String url() {
@@ -125,7 +131,11 @@ record Settings(String bind, int port, String publicUrl, String title, boolean a
     }
 
     private static boolean bool(Properties p, String key) {
-        return switch (p.getProperty(key, "true").trim().toLowerCase(java.util.Locale.ROOT)) {
+        return bool(p,key,true);
+    }
+
+    private static boolean bool(Properties p, String key, boolean fallback) {
+        return switch (p.getProperty(key, Boolean.toString(fallback)).trim().toLowerCase(java.util.Locale.ROOT)) {
             case "true" -> true;
             case "false" -> false;
             default -> throw new IllegalArgumentException(key + " must be true or false");

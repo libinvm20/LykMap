@@ -29,6 +29,17 @@ jobs:
           cache: gradle
       - name: Run the Gradle build and tests
         run: bash ./gradlew --no-daemon clean build
+      - name: Check mobile and desktop tile rendering
+        run: |
+          python3 -m venv "$RUNNER_TEMP/lykmap-web"
+          source "$RUNNER_TEMP/lykmap-web/bin/activate"
+          python -m pip install --disable-pip-version-check playwright==1.62.0
+          if command -v google-chrome >/dev/null; then
+            export CHROMIUM="$(command -v google-chrome)"
+          else
+            python -m playwright install --only-shell chromium
+          fi
+          python tools/test_tiles.py
       - name: Verify and package the installable JAR
         id: package
         shell: bash
@@ -95,5 +106,5 @@ jobs:
           gh release create "$tag" "$jar" "$jar.sha256" \
             --target "$GITHUB_SHA" \
             --title "LykMap $tag for Fabric $MINECRAFT" \
-            --notes "Install $jar in your dedicated server's mods folder alongside Fabric API. Requires Minecraft $MINECRAFT and Java 25. The map listens at http://127.0.0.1:8100/ by default. See the README for access and configuration."
+            --notes "Install $jar in your dedicated server's mods folder alongside Fabric API. Requires Minecraft $MINECRAFT and Java 25. The map listens at http://127.0.0.1:8100/ by default. Review config/lykmap.properties on upgrade. Existing showPlayers=true settings publish live positions to every viewer. Use showPlayers=false for a terrain-only map. See the README for access and configuration."
           gh release view "$tag" --json assets --jq '.assets[].name' | grep -Fx "$jar"
